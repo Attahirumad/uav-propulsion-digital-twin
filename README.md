@@ -5,7 +5,7 @@ in about 5 seconds at 10 % throttle, tells a propeller fault from a motor fault,
 
 ![Bench rig and live dashboard](report/figures/rig_photo.jpg)
 
-**Ahmad Adeiza Attahiru · Ismail Musa**, AE 541 Digital Twin, KFUPM, Fall 2026. Instructor: Dr. Mohammad Irfan Alam.
+**[Ahmad Adeiza Attahiru](https://github.com/Attahirumad) · [Ismail Musa](https://github.com/IsmailM01)**, AE 541 Digital Twin, KFUPM, Fall 2026. Instructor: Dr. Mohammad Irfan Alam.
 Gold award, best project for twin innovation, course expo, 2 December 2026.
 
 Full report: [`Team08_Final_Report.pdf`](Team08_Final_Report.pdf) (public version: signatures and student IDs removed).
