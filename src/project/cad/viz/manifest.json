@@ -1,0 +1,290 @@
+{
+ "axis_origin_mm": [
+  -12.0,
+  0,
+  175.0
+ ],
+ "axis_dir": [
+  -1,
+  0,
+  0
+ ],
+ "prop_plane_x_mm": -58.0,
+ "parts": [
+  {
+   "name": "base_plate",
+   "file": "base_plate.stl",
+   "color": [
+    0.2,
+    0.22,
+    0.26
+   ],
+   "group": "static",
+   "printed": true
+  },
+  {
+   "name": "load_cell_tower",
+   "file": "load_cell_tower.stl",
+   "color": [
+    0.95,
+    0.45,
+    0.1
+   ],
+   "group": "static",
+   "printed": true
+  },
+  {
+   "name": "motor_carriage",
+   "file": "motor_carriage.stl",
+   "color": [
+    0.95,
+    0.45,
+    0.1
+   ],
+   "group": "static",
+   "printed": true
+  },
+  {
+   "name": "guard_stand",
+   "file": "guard_stand.stl",
+   "color": [
+    0.2,
+    0.22,
+    0.26
+   ],
+   "group": "static",
+   "printed": true
+  },
+  {
+   "name": "electronics_box",
+   "file": "electronics_box.stl",
+   "color": [
+    0.3,
+    0.33,
+    0.38
+   ],
+   "group": "static",
+   "printed": true
+  },
+  {
+   "name": "electronics_lid",
+   "file": "electronics_lid.stl",
+   "color": [
+    0.3,
+    0.33,
+    0.38
+   ],
+   "group": "static",
+   "printed": true
+  },
+  {
+   "name": "esc_cradle",
+   "file": "esc_cradle.stl",
+   "color": [
+    0.3,
+    0.33,
+    0.38
+   ],
+   "group": "static",
+   "printed": true
+  },
+  {
+   "name": "guard_quadrant_1",
+   "file": "guard_quadrant_1.stl",
+   "color": [
+    0.95,
+    0.45,
+    0.1
+   ],
+   "group": "guard",
+   "printed": true
+  },
+  {
+   "name": "guard_quadrant_2",
+   "file": "guard_quadrant_2.stl",
+   "color": [
+    0.95,
+    0.45,
+    0.1
+   ],
+   "group": "guard",
+   "printed": true
+  },
+  {
+   "name": "guard_quadrant_3",
+   "file": "guard_quadrant_3.stl",
+   "color": [
+    0.95,
+    0.45,
+    0.1
+   ],
+   "group": "guard",
+   "printed": true
+  },
+  {
+   "name": "guard_quadrant_4",
+   "file": "guard_quadrant_4.stl",
+   "color": [
+    0.95,
+    0.45,
+    0.1
+   ],
+   "group": "guard",
+   "printed": true
+  },
+  {
+   "name": "load_cell",
+   "file": "load_cell.stl",
+   "color": [
+    0.75,
+    0.75,
+    0.78
+   ],
+   "group": "load_cell",
+   "printed": false
+  },
+  {
+   "name": "x_mount",
+   "file": "x_mount.stl",
+   "color": [
+    0.55,
+    0.55,
+    0.6
+   ],
+   "group": "static",
+   "printed": false
+  },
+  {
+   "name": "esp32",
+   "file": "esp32.stl",
+   "color": [
+    0.05,
+    0.25,
+    0.55
+   ],
+   "group": "static",
+   "printed": false
+  },
+  {
+   "name": "hx711",
+   "file": "hx711.stl",
+   "color": [
+    0.1,
+    0.45,
+    0.15
+   ],
+   "group": "static",
+   "printed": false
+  },
+  {
+   "name": "esc",
+   "file": "esc.stl",
+   "color": [
+    0.1,
+    0.1,
+    0.12
+   ],
+   "group": "static",
+   "printed": false
+  },
+  {
+   "name": "battery",
+   "file": "battery.stl",
+   "color": [
+    0.85,
+    0.75,
+    0.1
+   ],
+   "group": "static",
+   "printed": false
+  },
+  {
+   "name": "fc51",
+   "file": "fc51.stl",
+   "color": [
+    0.1,
+    0.3,
+    0.7
+   ],
+   "group": "static",
+   "printed": false
+  },
+  {
+   "name": "mpu6050",
+   "file": "mpu6050.stl",
+   "color": [
+    0.15,
+    0.35,
+    0.75
+   ],
+   "group": "static",
+   "printed": false
+  },
+  {
+   "name": "bme280",
+   "file": "bme280.stl",
+   "color": [
+    0.5,
+    0.1,
+    0.5
+   ],
+   "group": "static",
+   "printed": false
+  },
+  {
+   "name": "rotor_bell",
+   "file": "rotor_bell.stl",
+   "color": [
+    0.75,
+    0.1,
+    0.1
+   ],
+   "group": "rotor_local",
+   "printed": false
+  },
+  {
+   "name": "rotor_shaft",
+   "file": "rotor_shaft.stl",
+   "color": [
+    0.7,
+    0.7,
+    0.72
+   ],
+   "group": "rotor_local",
+   "printed": false
+  },
+  {
+   "name": "rotor_hub",
+   "file": "rotor_hub.stl",
+   "color": [
+    0.12,
+    0.12,
+    0.12
+   ],
+   "group": "rotor_local",
+   "printed": false
+  },
+  {
+   "name": "rotor_blades",
+   "file": "rotor_blades.stl",
+   "color": [
+    0.12,
+    0.12,
+    0.12
+   ],
+   "group": "rotor_local",
+   "printed": false
+  },
+  {
+   "name": "rotor_marker",
+   "file": "rotor_marker.stl",
+   "color": [
+    0.98,
+    0.98,
+    0.98
+   ],
+   "group": "rotor_local",
+   "printed": false
+  }
+ ]
+}

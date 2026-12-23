@@ -1,0 +1,11 @@
+# Python 3.10.11 (tested). MATLAB R2025b + Simulink + Statistics and Machine Learning Toolbox for src/project/model.
+numpy==2.2.6
+scipy==1.15.3
+matplotlib==3.10.9
+pillow==12.3.0
+paho-mqtt==2.1.0
+amqtt==0.12.1
+# notebook (notebooks/01_validation_walkthrough.ipynb)
+jupyter==1.1.1
+nbconvert==7.17.2
+ipykernel==7.3.0

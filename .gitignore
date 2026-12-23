@@ -1,0 +1,23 @@
+# credentials
+secrets.h
+.env
+
+# Python
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.venv/
+venv/
+
+# MATLAB / Simulink
+slprj/
+*.slxc
+*.asv
+*.autosave
+
+# LaTeX
+*.aux
+*.log
+*.out
+*.toc
+*.synctex.gz

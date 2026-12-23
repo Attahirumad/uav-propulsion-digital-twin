@@ -1,0 +1,850 @@
+\documentclass[journal]{new-aiaa}
+%\documentclass[conf]{new-aiaa} % single-spaced conference layout
+\usepackage[utf8]{inputenc}
+\usepackage{textcomp}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{siunitx}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{float}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds}
+\setlength\LTleft{0pt}
+\setlength\LTright{0pt}
+\sisetup{detect-all}
+\graphicspath{{figures/}}
+\newcommand{\tbc}[1]{\textcolor{red!70!black}{[#1]}}   % items the team must confirm before submission
+
+\title{A Two-Way Digital Twin for Pre-Flight Health Checks of a Small UAV Motor--Propeller Unit: Calibration, Identifiability and Validation on Measured Data}
+
+\author{Ahmad Adeiza Attahiru\thanks{Graduate Student, Department of Aerospace Engineering.}}
+\author{Ismail Musa\thanks{Graduate Student, Department of Aerospace Engineering.}}
+\affil{King Fahd University of Petroleum \& Minerals, Dhahran 31261, Saudi Arabia}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+We built and validated a two-way digital twin of a UAV propulsion unit (A2217 1100KV motor, 10$\times$4.5 in propeller, 3S LiPo) on an instrumented bench rig. An ESP32 streams speed, voltage, thrust, air density and vibration over MQTT at 20 Hz. The twin returns a throttle command and a heartbeat, and the rig disarms if the twin goes silent. A Simulink model, calibrated by system identification on one 12.4 V sweep, predicts held-out thrust to 3.3 g RMSE at another pack voltage (11.5 V; only two steady steps, so indicative) and 2.3 g at 10 \% throttle. The thrust correction is identified to within $\pm$1.4 \% (95 \% interval). The motor constants are not identifiable from speed alone: a deliberately wrong $K_v$ or $R_m$ shifts a speed-only Kalman filter's propeller-health estimate by 4--28 \% from its deployed value. The deployed twin therefore estimates health from thrust per rpm$^2$, which needs no motor constant, and checks the motor separately through speed per volt. In eight labelled blind checks the twin rated healthy propellers 0.97--1.06 and taped ones 1.18--1.35, with no misclassification. A MATLAB twin step takes 6.7 ms; the link lost no messages. It ran live at the expo.
+\end{abstract}
+
+\section*{Nomenclature}
+{\renewcommand\arraystretch{1.0}
+\noindent\begin{longtable*}{@{}l @{\quad=\quad} l@{}}
+$B_v$ & viscous friction coefficient, N\,m\,s/rad \\
+$C_T$, $C_P$ & static thrust and power coefficients \\
+$c_T$, $c_P$ & multiplicative corrections to the UIUC $C_T$, $C_P$ tables (scale $+$ slope) \\
+$D$ & propeller diameter, m \\
+$i$ & motor (DC-equivalent) current, A \\
+$J$ & rotor polar moment of inertia, kg\,m$^2$ \\
+$k$ & thrust coefficient learned by the thrust-hold twin, $T/(N/1000)^2$, g \\
+$K_v$ & motor velocity constant, rpm/V \\
+$k_e$, $k_t$ & back-EMF and torque constants, V\,s/rad and N\,m/A \\
+$m_V$ & speed-per-volt ratio of the motor check, $(N/V_b)/(N_h/V_{b,h})$ \\
+$N$ & rotor speed, rpm \\
+$n$ & rotor speed, rev/s \\
+$P$ & state covariance; electrical power, W (by context) \\
+$Q$ & aerodynamic shaft torque, N\,m; process-noise covariance (by context) \\
+$R_m$ & winding resistance, $\Omega$ \\
+$R$ & measurement-noise variance \\
+$T$ & static thrust, N (reported in grams-force, g) \\
+$t_{63}$ & 63 \% speed rise time after a throttle step, s \\
+$u$ & normalised throttle command, $0\le u\le 1$ \\
+$V_b$ & battery terminal voltage, V \\
+$\theta$ & propeller health factor in the physics model (1 = healthy) \\
+$\theta_T$ & thrust-based propeller health, $k/k_h$ \\
+$\rho$ & air density, kg/m$^3$ \\
+$\sigma$ & standard deviation \\
+$\omega$ & rotor angular speed, rad/s \\
+\multicolumn{2}{@{}l}{\emph{Subscripts}} \\
+$h$ & learned healthy reference \\
+DS & datasheet value \\
+\end{longtable*}}
+\addtocounter{table}{-1}% the nomenclature list is not a numbered table
+
+\section{Introduction}
+\lettrine{E}{lectric} propulsion units on small UAVs fail in mundane ways. A propeller gets chipped on landing or has a strip of tape left on it after a repair, an adapter works loose, a pack is flown below its rated voltage. None of these are dramatic on the bench, but each changes how much thrust the unit delivers for a given throttle, and operators usually find out in flight. A twin that checks the unit before take-off and tells the operator, in a few seconds, whether it still behaves like the healthy unit it remembers is a small but practical step towards condition-based maintenance for this class of vehicle.
+
+The digital-twin idea in aerospace goes back to the NASA and U.S. Air Force vision of a continuously updated model of each tail number \cite{glaessgen2012,tuegel2011}, building on Grieves's product-lifecycle concept \cite{grieves2017}. Reviews stress that the hard part is not the model but keeping it synchronised with the asset and cheap enough to run in the loop \cite{rasheed2020,fuller2020}. Kapteyn et al.\ \cite{kapteyn2022,kapteyn2021} addressed this for a UAV wing with a library of reduced-order models selected by sensor data, within a probabilistic graphical model that links physical state, digital state and decisions. Operator inference and physics-based learning \cite{mcquarrie2021,yu2019} show how a fast model can inherit the structure of a slow one. For the motor--propeller unit, Gauthier et al.\ \cite{gauthier2023} built a dynamic twin of a BLDC motor and propeller and showed that both steady and transient behaviour depart from textbook linear models. Low-cost propeller rigs such as that of Vigneswaran et al.\ \cite{vigneswaran2025} measure thrust and power well but carry no model.
+
+Two questions are usually skipped in small-propulsion twins. The first is whether the health parameter the twin tracks can be separated from errors in the other model parameters, which is a question of identifiability \cite{raue2009,gutenkunst2007,ljung1999}. The second is whether the claimed accuracy holds on data the model was not fitted to. Our interim paper \cite{interim2026} answered neither, because no rig data existed then. The review of that paper asked for both, together with confidence intervals on the calibration, a justification of the surrogate, measured timing on the real laptop, a reproducible code package and an honest task map. Table~\ref{tab:review} lists each request and where it is answered.
+
+\begin{table}[hbt!]
+\caption{\label{tab:review} How this report answers the interim review}
+\centering\small
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{6.0cm}>{\raggedright\arraybackslash}p{6.9cm}>{\raggedright\arraybackslash}p{2.6cm}@{}}
+\toprule
+Interim review point & What we did & Where \\
+\midrule
+1. Validate on measured, held-out runs with the interim Table 5 metrics & Calibrated on one 12.4 V sweep (20--40 \%); tested on the other pack voltage (11.5 V), on 50--60 \% throttle and on 10 \% checks; $R^2$, RMSE, MAE, max\,$|e|$, NRMSE; datasheet baseline & Sec.~\ref{sec:heldout}, Table~\ref{tab:heldout}, Fig.~\ref{fig:heldout} \\
+2. Treat the $C_T$/$C_P$ scaling as system identification with confidence intervals; show $\theta\approx1$ on the healthy prop & Linear least squares with $t$-intervals and a repeat bootstrap for $c_T$; profile and correlation analysis for the speed parameters; $\theta$ on 17 healthy steps and 4 healthy checks & Secs.~\ref{sec:sysid}, \ref{sec:thetahealthy}; Table~\ref{tab:sysid}; Figs.~\ref{fig:sysid}, \ref{fig:theta} \\
+3. Show $\theta$ is identifiable, not confused with $K_v$, $R_m$ or table error & EKF replay on measured data with $K_v\pm5$ \%, $R_m\pm20$ \%, $C_P\pm10$ \%; steady sensitivity; thrust-based estimator unaffected & Sec.~\ref{sec:ident}, Table~\ref{tab:ident}, Fig.~\ref{fig:ident} \\
+4. Justify the GP surrogate; measure EKF/GP step time and MQTT latency on the laptop & MATLAB timing of each component; GP $2\sigma$ coverage; ESP32-to-laptop delay and loss from 4115 logged messages; loopback RTT & Secs.~\ref{sec:gp}, \ref{sec:latency}; Table~\ref{tab:timing}; Fig.~\ref{fig:timing} \\
+5. Include all code and data with relative paths & \texttt{Team08\_DigitalTwin/} package; one script per result & App.~\ref{app:sw}, \ref{app:data} \\
+6. Sign the task map with hours; Lead roles by who did the work & Final task map & App.~\ref{app:taskmap} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The contributions are:
+\begin{enumerate}
+\item an instrumented bench rig with a two-way MQTT link, a firmware failsafe and 20 Hz telemetry, and a public data set of every run (Secs.~\ref{sec:system}, \ref{sec:arch});
+\item a Simulink physics model of the motor, ESC and propeller, calibrated by system identification with stated confidence intervals and validated on held-out measured runs against a datasheet baseline (Secs.~\ref{sec:model}, \ref{sec:heldout});
+\item an identifiability study on measured data showing that a speed-only Kalman estimate of propeller health is confounded with the motor constants, and a thrust-based estimator that is not (Sec.~\ref{sec:ident});
+\item a thrust-hold twin that learns the healthy propeller, checks any propeller in 5 s at 10 \% throttle, separates propeller and motor faults, and commands the rig; it was blind-tested in the lab and run live at the expo (Secs.~\ref{sec:sync}, \ref{sec:checks}).
+\end{enumerate}
+The same approach applies to any electric propulsor whose thrust can be measured on the ground: multirotor arms, distributed-propulsion demonstrators and eVTOL lift fans. Section~\ref{sec:system} describes the rig, Sec.~\ref{sec:arch} the architecture, Sec.~\ref{sec:model} the models, Sec.~\ref{sec:sync} synchronisation and use, Sec.~\ref{sec:results} the results, and Sec.~\ref{sec:discussion} limitations and lessons.
+
+\section{System Description}
+\label{sec:system}
+\subsection{Physical system}
+The asset is one propulsion unit of the kind used on 1--2 kg fixed-wing and multirotor UAVs: an A2217/8T 1100KV outrunner, a 1045 pusher propeller, a Skywalker 40A V2 ESC (throttle range calibrated to 1100--1940 $\mu$s) and a 3S 4200 mAh LiPo. The datasheet gives $R_m=150$ m$\Omega$ and 1.0 A no-load current at 10 V. The unit sits on a 3D-printed PETG stand (Fig.~\ref{fig:rig}), designed in CadQuery so that every part can be regenerated from code. A 5 kg bar load cell carries the motor head and measures thrust. The stand is clamped to the bench; the unclamped base of the first spin (29 Nov) rocked visibly, and the clamp is now part of the procedure.
+
+\begin{figure}[hbt!]
+\centering
+\includegraphics[height=5.0cm]{rig_photo.jpg}\hfill
+\includegraphics[height=5.0cm]{rig_iso.png}
+\caption{Left: the rig with the live dashboard in the lab, 2 Dec 2026. Right: CadQuery model of the stand (load-cell mode).}
+\label{fig:rig}
+\end{figure}
+
+\subsection{Sensors and actuators}
+Table~\ref{tab:sensors} lists the instrumentation as built. Two changes were forced during the build. The original ESP32 DevKit failed at 21:59 on 1 December, after the calibration and the first blind checks; an ESP32-S3 replaced it the same night with remapped pins and a 14-bit PWM timer. The battery divider was fitted on 30 November after the no-propeller sweep, so that sweep has no valid voltage (Sec.~\ref{sec:sysid}). The noise values are measured: the rpm noise is the detrended standard deviation of the steady steps, and the thrust noise is the standard deviation at a steady 10 \% hold.
+
+\begin{table}[hbt!]
+\caption{\label{tab:sensors} Rig instrumentation as built (telemetry 20 Hz)}
+\centering\small
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{2.2cm}>{\raggedright\arraybackslash}p{3.0cm}>{\raggedright\arraybackslash}p{3.3cm}>{\raggedright\arraybackslash}p{6.4cm}@{}}
+\toprule
+Quantity & Sensor & Interface & Calibration / measured noise \\
+\midrule
+Rotor speed & FC-51 IR, 1 marker on bell & interrupt, period timing & 1--5 rpm (1$\sigma$, steady); no rpm below $\approx$300 rpm \\
+Thrust & 5 kg bar cell + HX711 & 24-bit ADC, 10 Hz & 207.09 counts/g (45 g reference mass); 0.3 g (1$\sigma$) at 10 \%; tared before each run \\
+Battery voltage & 100 k$\Omega$ / 2$\times$10 k$\Omega$ divider & 12-bit ADC, calibrated mV read & scale 6.0, checked with a multimeter \\
+Air density & BMP280 ($p$, $T$) & I$^2$C & $\rho$ from $p/(R_dT)$; 1.18--1.19 kg/m$^3$ in the lab \\
+Vibration & MPU6050 & I$^2$C, rms per 50 ms & baseline $a_0+a_2(\omega/1000)^2$ fitted on the sweep \\
+Throttle (actuator) & ESC, 50 Hz servo PWM & own FreeRTOS task & ESC end points 1100--1940 $\mu$s; firmware cap 0.20 at the expo \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{What the twin decides}
+The twin answers one operational question: \emph{is this propulsion unit fit to fly, and if not, is it the propeller or the motor?} To answer it the twin learns the healthy unit once, then for any later propeller spins up to 10 \% throttle, estimates thrust per rpm$^2$ and speed per volt, compares both with the healthy reference, and returns HEALTHY, WARNING or ANOMALY with a plain-language reason. It also closes the loop on the rig: it commands the throttle needed to hold the healthy thrust, which shows the operator how much harder a damaged unit has to work, and it stops the motor on lost telemetry, low voltage, over-speed or a sensor fault.
+
+\section{Digital Twin Architecture}
+\label{sec:arch}
+Figure~\ref{fig:arch} shows the six elements and both directions of information flow. The ESP32 samples the sensors and publishes one JSON message every 50 ms on \texttt{uavtwin/A2217-01/telemetry}, with a sequence number and its own clock. An MQTT broker \cite{mqtt5} (amqtt) runs on the laptop's 2.4 GHz hotspot. Two twins subscribe to the same stream. The MATLAB twin (\texttt{TwinCore.m}, \texttt{PropulsionTwinApp.m}) runs the physics model, the Gaussian-process surrogate and the EKF, and was used for calibration, the 30 November live run and the identifiability study. The thrust-hold twin (\texttt{twin\_dashboard.py}) is the twin we deployed: it runs the propeller and motor checks, holds the thrust, and serves the web dashboard. The return path is \texttt{/twin} (status, throttle limit and a 5 Hz heartbeat) and \texttt{/cmd} (arm, throttle). The firmware drives the ESC only if the operator armed at zero throttle \emph{and} the last heartbeat is less than 1 s old; it applies the smaller of the command and the limit. Loss of Wi-Fi, broker or twin therefore stops the motor. The rig announces itself on \texttt{/status} with an MQTT last-will message.
+
+\begin{figure}[hbt!]
+\centering
+\begin{tikzpicture}[font=\small,
+  box/.style={draw, rounded corners=2pt, align=center, minimum height=15mm, text width=29mm, inner sep=3pt, fill=white},
+  arr/.style={-{Stealth[length=2.2mm]}, thick},
+  fb/.style={-{Stealth[length=2.2mm]}, thick, red!70!black},
+  lab/.style={font=\scriptsize, align=center, inner sep=1pt}]
+\node[box] (rig)  at (0,0)    {\textbf{1. Physical system}\\A2217 + 1045 prop,\\ESC, 3S LiPo,\\clamped printed stand};
+\node[box] (sens) at (4.4,0)  {\textbf{2. Sensing}\\FC-51 rpm, $V_b$ divider,\\load cell (HX711),\\BMP280 $\rho$, MPU6050};
+\node[box] (esp)  at (8.8,0)  {\textbf{ESP32-S3 firmware}\\20 Hz telemetry,\\ESC task, arming,\\1 s failsafe};
+\node[box] (mqtt) at (13.2,0) {\textbf{3. MQTT broker}\\\texttt{uavtwin/A2217-01/}\\telemetry, twin,\\cmd, status};
+\node[box] (twin) at (13.2,-3.3) {\textbf{4--5. Model + sync}\\thrust-hold twin: $\theta_T$, $m_V$\\MATLAB twin:\\physics, GP, EKF};
+\node[box] (use)  at (8.8,-3.3) {\textbf{6. Use}\\prop / motor verdict,\\thrust hold,\\stop rules};
+\node[box] (dash) at (4.4,-3.3) {\textbf{Dashboards}\\web: live KPIs, events;\\MATLAB app: 3D rig,\\residuals};
+\node[box, dashed] (sim) at (0,-3.3) {\textbf{Offline}\\Simulink model,\\130-run DOE, GP fit,\\calibration scripts};
+\draw[arr] (rig) -- (sens);
+\draw[arr] (sens) -- node[lab, above=1mm]{IRQ, ADC,\\I$^2$C} (esp);
+\draw[arr] (esp) -- node[lab, above=1mm]{JSON\\20 Hz} (mqtt);
+\draw[arr] (mqtt) -- node[lab, right=1mm]{subscribe} (twin);
+\draw[arr] (twin) -- (use);
+\draw[arr] (use) -- (dash);
+\draw[arr, dashed] (sim) -- node[lab, above=1mm]{calibrated\\model, GP} (dash);
+\draw[fb] (use.north) -- node[lab, right=1mm, text=red!70!black]{throttle, status,\\heartbeat 5 Hz} (esp.south);
+\draw[fb] (esp.north) -- ++(0,0.6) -| node[lab, pos=0.25, above, text=red!70!black]{ESC PWM $=\min(u_{cmd},u_{\lim})$; zero if twin silent $>$1 s} (rig.north);
+\end{tikzpicture}
+\caption{Twin architecture. Black: physical to digital; dashed: offline model generation; red: digital to physical (throttle, limit, heartbeat).}
+\label{fig:arch}
+\end{figure}
+
+\section{Modelling}
+\label{sec:model}
+\subsection{Physics model}
+The ESC is represented by its average model, the motor as a DC-equivalent machine and the propeller by static coefficients \cite{gauthier2023}:
+\begin{align}
+J\,\frac{d\omega}{dt} &= k_t\, i - \theta\,Q(\omega) - B_v\,\omega, \qquad i=\max\!\left(0,\frac{u V_b - k_e\omega}{R_m}\right), \label{eq:mech}\\
+T &= \theta\, c_T(N)\,C_T(N)\,\rho\, n^2 D^4, \qquad Q = \frac{\theta\, c_P(N)\,C_P(N)}{2\pi}\,\rho\, n^2 D^5 . \label{eq:prop}
+\end{align}
+The current is quasi-steady because the electrical time constant ($\approx$0.2 ms) is far below the mechanical one ($\approx$80 ms). $C_T$ and $C_P$ come from the UIUC static data for the APC Slow Flyer 10$\times$4.7 \cite{brandt2011}, which start at 2377 rpm and are held constant below. The corrections $c_T$ and $c_P$ are the only propeller parameters fitted to the rig:
+\begin{equation}
+c(N) = a + b\,\frac{N-5000}{1000}.
+\label{eq:corr}
+\end{equation}
+The friction $B_v$ follows from the datasheet no-load point. The full dynamic model is built in Simulink by a script (\texttt{build\_motor\_prop\_model.m}); the steady version of Eq.~(\ref{eq:mech}) is a scalar root problem in $\omega$ solved with \texttt{fzero} (\texttt{motor\_steady.m}).
+
+\subsection{Calibration as system identification}
+\label{sec:modelsysid}
+The calibration (\texttt{calibrate\_from\_rig.m}, ported to Python in \texttt{src/analysis/twinlib.py}) uses only the 1 December 11:08 sweep: three repeats of 20, 30 and 40 \% throttle, 8 s each, at 12.4 V. Each step is averaged after dropping the first 3 s. Load-cell zero drift is removed by interpolating the median reading over the last 2 s of each motor-stopped stretch. Three groups of parameters are fitted:
+\begin{enumerate}
+\item \emph{Thrust correction} $(a_T,b_T)$. The ratio of measured thrust to UIUC thrust at the measured speed is linear in $(a_T,b_T)$, so ordinary least squares gives the estimate, its covariance and Student-$t$ intervals with 7 degrees of freedom. Because the three repeats share a load-cell drift, a second interval comes from a bootstrap that resamples whole repeats (4000 resamples) \cite{efron1993}.
+\item \emph{Speed parameters} $(k_e/k_{e,\mathrm{DS}}, a_P, b_P)$. These enter through the torque balance of Eq.~(\ref{eq:mech}). We fit them by nonlinear least squares on the relative speed error and examine the Jacobian, the parameter correlations and the profile of the best fit over $k_e$ \cite{raue2009}.
+\item \emph{Rotor inertia} $J$ from three coast-downs, and a vibration baseline. These do not affect the steady results below.
+\end{enumerate}
+
+\subsection{Surrogate model}
+\label{sec:modelgp}
+A Gaussian process \cite{rasmussen2006} with an ARD squared-exponential kernel and a linear mean is fitted per output (speed, current, thrust, power, $t_{63}$) over five inputs: throttle, battery voltage, density, health $\theta$ and a winding-resistance factor. It is trained on 100 Simulink runs placed by a maximin Latin hypercube \cite{mckay1979} and tested on 30 independent runs; a quadratic response surface is the baseline \cite{forrester2008}. After calibration on 1 December the DOE was re-run on the calibrated model and the GP refitted.
+
+\subsection{Synchronisation by EKF}
+The MATLAB twin keeps the model in step with the rig with an extended Kalman filter \cite{kalman1960,simon2006,plett2004} on the state $x=[\omega,\ \theta]^\top$, with the measured speed as the only output. The prediction integrates Eq.~(\ref{eq:mech}) by RK4 in 5 ms sub-steps, the Jacobian is formed by finite differences and the update uses the Joseph form. $\theta$ is a random walk with $\sigma=10^{-3}$ per 50 ms and is clamped to [0.3, 1.6].
+
+\subsection{Thrust-based health estimator}
+\label{sec:modelthetaT}
+The deployed twin estimates propeller health directly from the load cell. In a window 1.5--5 s after spin-up at a fixed 10 \% throttle it averages thrust and speed and forms
+\begin{equation}
+k=\frac{\bar T}{(\bar N/1000)^2}, \qquad \theta_T=\frac{k}{k_h}, \qquad m_V=\frac{\bar N/\bar V_b}{N_h/V_{b,h}},
+\label{eq:thetaT}
+\end{equation}
+where the subscript $h$ marks the values stored when the healthy propeller was learned. By Eq.~(\ref{eq:prop}), $\theta_T$ equals the ratio of $\theta\,c_T C_T\rho$ between the two runs. It contains no motor constant, so an error in $K_v$, $R_m$ or the $C_P$ table cannot move it. The window ends at 5 s because the printed mount creeps under sustained load; the window starts at 1.5 s, after the spin-up transient. The motor ratio $m_V$ uses the same window. A change in motor friction or winding changes speed at a given voltage, while a propeller change shows up mainly in $\theta_T$. The decision rules are:
+\begin{itemize}
+\item propeller: WARNING if $|\theta_T-1|>0.08$, ANOMALY if $|\theta_T-1|>0.15$ (or if the hold needs more than 1.35 times the healthy throttle);
+\item motor: WARNING if $|m_V-1|>0.05$, ANOMALY if $|m_V-1|>0.08$;
+\item sensor: SENSOR FAULT if the rotor spins above 1000 rpm but the load cell reads less than 5 g or under 20 \% of the expected thrust.
+\end{itemize}
+The thresholds are two-sided because a taped or wrong propeller loads the motor more, not less (Sec.~\ref{sec:checks}).
+
+\section{Synchronisation and Use of the Twin}
+\label{sec:sync}
+\subsection{Update rates and the twin loop}
+The rig publishes at 20 Hz; the thrust-hold twin runs a 20 Hz loop and publishes its heartbeat and throttle at 5 Hz; the MATLAB twin steps on every message. The thrust-hold twin filters thrust and speed with exponential averages ($\alpha=0.12$ and 0.2). After the check it predicts thrust from speed alone, $\hat T = k\,(N/1000)^2$, and a PI controller (gain 0.02, integral gain 0.08 s$^{-1}$, 1.5 \% dead band, throttle ceiling 20 \%) adjusts the throttle to hold $\hat T$ at the healthy thrust. A healthy propeller therefore stays at 10 \%, and a propeller that produces less thrust per turn is visibly pushed harder. The ratio of the held throttle to the healthy throttle is reported as the effort.
+
+\subsection{Operating procedure}
+\begin{enumerate}
+\item \emph{Zero}: motor stopped, tare the load cell.
+\item \emph{Learn healthy} (once per propeller type and day): 10 \% for 5 s; store $T_h$, $N_h$, $k_h$, $V_{b,h}$ and the vibration level in \texttt{data/healthy\_prop.json}.
+\item \emph{Check}: fit any propeller, spin to 10 \%, and after 5 s read the propeller and motor verdicts.
+\item \emph{Hold}: the twin holds the healthy thrust and shows the effort; STOP or any stop rule disarms.
+\end{enumerate}
+
+\subsection{Feedback to the physical system}
+The twin acts on the rig in three ways. It sets the throttle during the hold. It stops the motor on telemetry older than 1 s, $V_b<10.5$ V, $N>6000$ rpm, or a load-cell fault. And its heartbeat is the firmware's permission to run: if it stops, the ESC output goes to zero within 1 s. The firmware cap of 20 \% at the expo kept the demonstration safe in a crowded hall.
+
+\section{Results and Validation}
+\label{sec:results}
+All data in this section were measured on the rig (Table~\ref{tab:runs}, App.~\ref{app:data}) unless a sentence says otherwise. Every number can be regenerated from the package with the scripts named in App.~\ref{app:sw}.
+
+\subsection{Validation on held-out measured runs}
+\label{sec:heldout}
+The model was fitted only to the 20--40 \% steps at 12.4 V. Three test sets were held out:
+\begin{itemize}
+\item \textbf{Test V}, the other pack voltage: the 30 November live run at 10 and 20 \%, at 11.5 V on an older pack, with the earlier load-cell sign. This is only $n=2$ steady steps from one run;
+\item \textbf{Test U}, outside the throttle range: the 50 and 60 \% steps of the same 1 December sweep, three repeats;
+\item \textbf{Test 10}: five labelled healthy-propeller runs at 10 \% throttle (1--2 Dec): the 21:26 reference-learning run and the four healthy blind checks of Table~\ref{tab:checks}. The 21:26 run set the healthy reference $k_h$ of the thrust-hold twin (Sec.~\ref{sec:checks}), but it was not used to fit the physics model.
+\end{itemize}
+The model receives the measured throttle, voltage and density and predicts speed and thrust. Table~\ref{tab:heldout} reports the metrics of the interim Table 5. NRMSE is normalised by the range of the pooled test set (5135 rpm, 1154 g), so that small sets are comparable. $R^2$ is omitted for sets whose spread is too small for it to mean anything.
+
+\begin{table}[hbt!]
+\caption{\label{tab:heldout} Prediction of measured speed and thrust from throttle, voltage and density. Train: 1 Dec, 20--40 \%, 12.4 V. Baseline: datasheet motor and UIUC tables, no fitting.}
+\centering\footnotesize\setlength\tabcolsep{4.5pt}
+\begin{tabular}{@{}llr|rrrrr|rrrrr@{}}
+\toprule
+ & & & \multicolumn{5}{c|}{Speed (rpm)} & \multicolumn{5}{c}{Thrust (g)} \\
+Model & Set & $n$ & $R^2$ & RMSE & MAE & max$|e|$ & NRMSE \% & $R^2$ & RMSE & MAE & max$|e|$ & NRMSE \% \\
+\midrule
+\multirow{5}{*}{Baseline} & Train & 9 & 0.823 & 342 & 341 & 375 & 6.7 & $-$0.34 & 193.4 & 179.7 & 273.8 & 16.8 \\
+ & Test V & 2 & -- & 311 & 311 & 324 & 6.1 & -- & 64.8 & 57.7 & 87.1 & 5.6 \\
+ & Test U & 6 & $-$0.26 & 516 & 510 & 590 & 10.0 & $-$5.58 & 462.9 & 452.8 & 555.7 & 40.1 \\
+ & Test 10 & 5 & -- & 319 & 319 & 323 & 6.2 & -- & 28.4 & 28.4 & 30.4 & 2.5 \\
+ & All tests & 13 & 0.965 & 420 & 406 & 590 & 8.2 & 0.580 & 316.0 & 228.8 & 555.7 & 27.4 \\
+\midrule
+\multirow{5}{*}{Calibrated} & Train & 9 & 0.998 & 36 & 34 & 57 & 0.7 & 0.999 & 6.4 & 5.6 & 10.5 & 0.6 \\
+ & Test V & 2 & -- & 60 & 45 & 84 & 1.2 & -- & \textbf{3.3} & 3.2 & 4.1 & 0.3 \\
+ & Test U & 6 & 0.726 & 240 & 222 & 320 & 4.7 & 0.751 & 90.1 & 69.0 & 132.5 & 7.8 \\
+ & Test 10 & 5 & -- & 93 & 93 & 97 & 1.8 & -- & \textbf{2.3} & 1.9 & 3.9 & 0.2 \\
+ & All tests & 13 & 0.994 & 175 & 145 & 320 & 3.4 & 0.984 & 61.2 & 33.1 & 132.5 & 5.3 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[hbt!]
+\centering
+\includegraphics[width=0.92\textwidth]{fig_heldout_parity.pdf}
+\caption{Measured vs predicted speed and thrust for the training steps (filled) and the three held-out sets (open).}
+\label{fig:heldout}
+\end{figure}
+
+Calibration cuts the thrust error by a factor of 20 on the other pack voltage and by 12 at 10 \%, and on the small voltage test it carries over: 3.3 g RMSE at 11.5 V against 6.4 g on the training data. That test is only $n=2$ steady steps from one run, recorded on an older pack and with the earlier load-cell sign, so it is encouraging but not conclusive; a sweep at a second voltage is the first item of future work. It does not extend upwards. At 50--60 \% the model under-predicts speed by 222 rpm on average and thrust by 69 g on average (thrust RMSE 90 g, i.e.\ an NRMSE of 7.8 \% of the pooled test range). The linear correction of Eq.~(\ref{eq:corr}), fitted between 2800 and 4800 rpm, does not extrapolate to 6600 rpm, and the 50 \% steps also coincide with the stand resonance: vibration peaks at 34 m/s$^2$ rms at 50 \% against 15 at 40 \% and 23 at 60 \%, consistent with the 200--260 Hz stand mode predicted in the interim paper. At 10 \% the thrust error is small (2.3 g), but for a reason we did not design. Speed is under-predicted by 93 rpm, and thrust at the measured speed is over-predicted by 8.4 g because the UIUC table is held constant below 2377 rpm. The two errors cancel. The thrust-hold twin avoids this region of the model entirely by learning its own $k_h$ at 10 \%.
+
+\subsection{System identification and confidence intervals}
+\label{sec:sysid}
+Table~\ref{tab:sysid} gives the identified parameters. The thrust correction is well determined. Its scale is 1.536, with a 95 \% interval of $\pm$0.021 ($\pm$1.4 \%), and the repeat bootstrap gives a slightly narrower interval, so the drift shared between repeats does not inflate the uncertainty. The slope is small but different from zero: the real propeller loses about 2.3 \% of its $C_T$ advantage per 1000 rpm relative to the UIUC data. The scale of 1.54 is large. The UIUC propeller is a 10$\times$4.7 APC Slow Flyer, ours is a generic 10$\times$4.5, and the load cell reads thrust through a printed lever whose arm ratio we did not measure independently. We therefore treat $c_T$ as a combined propeller-plus-load-path correction (Sec.~\ref{sec:limits}). Fig.~\ref{fig:sysid}c shows the fit and its interval.
+
+\begin{table}[hbt!]
+\caption{\label{tab:sysid} Identified parameters (training data: 9 steady steps, 1 Dec, 12.4 V)}
+\centering\footnotesize
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{4.4cm}>{\raggedright\arraybackslash}p{2.4cm}>{\raggedright\arraybackslash}p{2.4cm}>{\raggedright\arraybackslash}p{6.0cm}@{}}
+\toprule
+Parameter & Estimate & 95 \% interval & Note \\
+\midrule
+$c_T$ scale $a_T$ & 1.536 & 1.515--1.557 & bootstrap over repeats: 1.523--1.552 \\
+$c_T$ slope $b_T$ (per 1000 rpm) & $-$0.023 & $-$0.037 to $-$0.009 & corr$(a_T,b_T)=0.83$; residual sd 1.5 \% \\
+\midrule
+$k_e/k_{e,\mathrm{DS}}$, $c_P$ scale, $c_P$ slope (free) & 0.50, 1.19, $-$0.27 & not identifiable & cond$(J^\top J)=3\times10^{10}$; RMSE 31--55 rpm over $k_e/k_{e,\mathrm{DS}}\in[0.75,0.975]$ \\
+$k_e/k_{e,\mathrm{DS}}$ as deployed & 0.80 & -- & at the lower bound of the MATLAB fit \\
+$c_P$ scale, slope with datasheet $K_v$ & 0.64, 0.26 & 0.33--0.94, $-$0.10--0.63 & corr 0.83; train RMSE 68 rpm \\
+\midrule
+$J$ (coast-downs) & $3.99\times10^{-5}$ kg\,m$^2$ & 3.72--4.27 (range of 3) & interim estimate $4.94\times10^{-5}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The speed parameters are a different story. Figures~\ref{fig:sysid}a and b show the profile of the best speed fit as $k_e$ is held at each value and the $C_P$ correction is re-fitted. Between 75 and 97.5 \% of the datasheet back-EMF constant the RMSE changes only from 31 to 55 rpm, because a smaller $C_P$ compensates almost exactly for a larger $k_e$. The data constrain a ridge, not a point: with only steady speeds, a stronger motor and a lighter propeller cannot be told apart \cite{gutenkunst2007}. Left free, the fit runs to $k_e/k_{e,\mathrm{DS}}=0.50$, which is not physical. The MATLAB calibration stopped at its lower bound of 0.80 ($K_v$ 1375 rpm/V); this is one acceptable point on the ridge and is the model the twin ran with. Part of the trouble is that the no-propeller sweep, which should have fixed $k_e$ independently, was recorded before the voltage divider was fitted and has no valid voltage (Sec.~\ref{sec:fail}). The held-out results above show that predictions inside the training range are good even though these individual parameters are not. The consequence for health estimation is the subject of Sec.~\ref{sec:ident}.
+
+\begin{figure}[hbt!]
+\centering
+\includegraphics[width=\textwidth]{fig_sysid.pdf}
+\caption{(a) Best speed RMSE with $k_e$ held fixed: a flat ridge, not a minimum. (b) The $C_P$ correction that compensates along the ridge. (c) Thrust correction with its 95 \% confidence band; points are the nine training steps.}
+\label{fig:sysid}
+\end{figure}
+
+\subsection{Health estimate on the healthy propeller}
+\label{sec:thetahealthy}
+A twin that is synchronised correctly must return $\theta\approx1$ on the healthy propeller. Figure~\ref{fig:theta}a shows two steady estimates on every healthy step of the training and test sets, both from the deployed model. The thrust-based $\theta_T$ (measured thrust over model thrust at the measured speed) stays between 0.93 and 1.02 on all 17 steps from 1478 to 6613 rpm. The speed-based $\theta$ (Eq.~(\ref{eq:mech}) solved for $\theta$ from the measured speed) stays within 0.94--1.08 on the training steps, but falls to 0.82 at 60 \% and to 0.38 at 10 \%. At 10 \% the motor is lightly loaded and the torque balance is dominated by the back-EMF term, so a small speed error becomes a large $\theta$ error. The MATLAB EKF replay of the training sweep showed the same problem in time: it drifted to $\theta=0.59$ and raised a false ANOMALY 89 s into the run on the healthy propeller.
+
+Over all 17 healthy steps plus the five 10 \% checks, the mean model-based $\theta_T$ is 0.964, with 95 \% interval 0.936--0.991; the shortfall comes entirely from the 10 \% points, where the UIUC table is extrapolated. The deployed twin does not use the model at all for this; it uses its own learned $k_h$. On the four labelled healthy checks against the healthy reference learned at 21:26 on 1 December, $\theta_T$ was 1.004, 0.972, 1.054 and 1.060: mean 1.023, 95 \% interval 0.956--1.090. This includes a change of controller board (ESP32 to ESP32-S3) and an overnight gap.
+
+\begin{figure}[hbt!]
+\centering
+\includegraphics[width=\textwidth]{fig_theta.pdf}
+\caption{(a) Thrust-based and speed-based health on every healthy steady step, deployed model (green band: $\pm$0.08). (b) The twin's $\theta_T$ in eight labelled blind checks at 10 \%, with 95 \% intervals of the mean.}
+\label{fig:theta}
+\end{figure}
+
+\subsection{Identifiability: is $\theta$ confused with $K_v$, $R_m$ or table error?}
+\label{sec:ident}
+To answer the third review point directly we replayed the full 1 December sweep (3261 messages, healthy propeller) through a Python port of the MATLAB EKF (\texttt{MotorEKF.m}, same equations, noise and clamps) seven times. The first run used the deployed parameters. Each of the other six used one deliberately wrong parameter: $K_v\pm5$ \%, $R_m\pm20$ \% or the $C_P$ table $\pm10$ \%. Table~\ref{tab:ident} gives $\hat\theta$ at the end of each step; Fig.~\ref{fig:ident}a shows the time histories.
+
+\begin{table}[hbt!]
+\caption{\label{tab:ident} Speed-only EKF $\hat\theta$ at the end of each step (mean of the repeats) on the healthy propeller, with one deliberately wrong parameter, against the thrust-based $\theta_T$ on the same steps}
+\centering\small
+\begin{tabular}{@{}lrrrrr|r@{}}
+\toprule
+Model used by the twin & 20 \% & 30 \% & 40 \% & 50 \% & 60 \% & $\theta_T$ (all steps) \\
+\midrule
+deployed (calibrated) & 0.96 & 1.07 & 0.97 & 0.91 & 0.82 & 0.996 \\
+$K_v$ +5 \% & 1.11 & 1.16 & 1.03 & 0.95 & 0.85 & 0.996 \\
+$K_v$ $-$5 \% & 0.77 & 0.95 & 0.89 & 0.85 & 0.78 & 0.996 \\
+$R_m$ +20 \% & 0.78 & 0.88 & 0.80 & 0.75 & 0.68 & 0.996 \\
+$R_m$ $-$20 \% & 1.23 & 1.35 & 1.23 & 1.14 & 1.04 & 0.996 \\
+$C_P$ +10 \% & 0.87 & 0.97 & 0.88 & 0.82 & 0.75 & 0.996 \\
+$C_P$ $-$10 \% & 1.07 & 1.18 & 1.08 & 1.01 & 0.91 & 0.996 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[hbt!]
+\centering
+\includegraphics[width=\textwidth]{fig_identifiability.pdf}
+\caption{(a) Speed-only EKF on the measured healthy sweep with one wrong parameter at a time. (b) Steady change in speed-based $\theta$ at 30 \% for the same errors; the thrust-based $\theta_T$ does not change in any case.}
+\label{fig:ident}
+\end{figure}
+
+With speed as the only measurement, $\theta$ is not separable from the motor constants. Measured against the deployed estimate, step by step, using the unrounded means of the repeats (Table~\ref{tab:ident} shows them rounded), a 5 \% error in $K_v$ moves $\hat\theta$ by 4--20 \%, a 20 \% error in $R_m$ (about 50 K of winding heating) by 18--28 \%, and a 10 \% table error by 9--11 \%; over all six cases the shift is 4--28 \%. Measured against the true value of 1.0, the error reaches 35 \% ($R_m-20$ \% at 30 \% throttle), and several cases cross the 15 \% ANOMALY threshold on a perfectly healthy propeller. The steady sensitivity (Fig.~\ref{fig:ident}b) explains why. Solving Eq.~(\ref{eq:mech}) for $\theta$ gives $\theta=[k_t(uV_b-k_e\omega)/R_m - B_v\omega]/Q_0(\omega)$, a small difference of two large terms at light load. The sensitivity to $K_v$ grows from 6--8 \% at 40 \% throttle to 85--105 \% at 10 \%, exactly where a pre-flight check would want to run. Because the speed parameters themselves lie on a ridge (Sec.~\ref{sec:sysid}), there is no way to fix this by calibrating harder with speed data alone \cite{ljung1999}.
+
+The thrust-based estimator of Eq.~(\ref{eq:thetaT}) has no such term. With the same wrong parameters, $\theta_T$ on the same steps is 0.996 in every case, because the model thrust at a measured speed depends only on $c_TC_T\rho$. And because the deployed twin compares against its own learned $k_h$, even the $c_T$ correction cancels. The motor is still watched, but by a separate channel: $m_V$ responds to a change in $k_e$ or friction and does not depend on the propeller tables. This is the main design change since the interim paper, and it was made because of the evidence above.
+
+\subsection{Blind propeller checks and live use}
+\label{sec:checks}
+On the evening of 1 December and the morning of 2 December we ran eight blind checks. One team member fitted either the healthy propeller or a propeller with a strip of tape on one blade, without telling the operator, and the twin gave its verdict after 5 s at 10 \%. Table~\ref{tab:checks} lists every check; none was excluded.
+
+\begin{table}[hbt!]
+\caption{\label{tab:checks} Labelled blind checks at 10 \% throttle (window 1.5--5 s; reference learned 1 Dec 21:26: 52.1 g at 1605 rpm, 12.54 V)}
+\centering\small
+\begin{tabular}{@{}llrrrrrl@{}}
+\toprule
+Time & Propeller & $\bar N$ (rpm) & $\bar T$ (g) & $\bar V_b$ (V) & $\theta_T$ & $m_V$ & Twin verdict \\
+\midrule
+1 Dec 21:45 & taped & 1555 & 59.2 & 12.51 & 1.210 & 0.972 & ANOMALY \\
+1 Dec 21:52 & healthy & 1604 & 52.3 & 12.51 & 1.004 & 1.002 & HEALTHY \\
+1 Dec 21:53 & healthy & 1602 & 50.4 & 12.50 & 0.972 & 1.001 & HEALTHY \\
+1 Dec 21:55 & taped & 1559 & 60.9 & 12.55 & 1.239 & 0.971 & ANOMALY \\
+1 Dec 21:57 & taped & 1558 & 57.8 & 12.56 & 1.177 & 0.970 & ANOMALY \\
+1 Dec 23:10 & healthy (ESP32-S3) & 1599 & 54.5 & 12.45 & 1.054 & 1.004 & HEALTHY \\
+2 Dec 08:13 & healthy & 1581 & 53.5 & 12.37 & 1.060 & 0.999 & HEALTHY \\
+2 Dec 08:16 & taped & 1534 & 64.3 & 12.37 & 1.352 & 0.970 & ANOMALY \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+All eight checks were classified correctly. The healthy group spans $\theta_T$ 0.97--1.06 (mean 1.023, sd 0.042) and the taped group 1.18--1.35 (mean 1.244, sd 0.076); the gap between the highest healthy and the lowest taped value is 0.12, about three healthy standard deviations. The taped propeller \emph{raises} $\theta_T$: the tape adds thickness and drag, so the blade produces more thrust per turn and absorbs more torque, and the motor slows by about 45 rpm. This is the opposite sign to the chipped-blade case assumed in the interim paper. It is the reason the thresholds were made two-sided after a 21:41 development run in which a taped propeller at $\theta_T=1.34$ was still reported HEALTHY. The motor ratio $m_V$ falls to 0.97 for every taped check, inside the 5 \% motor band, so the twin correctly blames the propeller and not the motor. Figure~\ref{fig:thrusthold} shows one healthy and one taped run. After the check the twin holds the healthy 52 g: with the taped propeller it does so at a lower speed (1450 rpm against 1620), which is the operator's visual cue.
+
+\begin{figure}[hbt!]
+\centering
+\includegraphics[width=0.95\textwidth]{fig_thrusthold.pdf}
+\caption{Two blind checks on 1 Dec: healthy (21:53) and taped (21:55). Grey: assessment window. After 5 s the twin holds the healthy thrust; the taped propeller needs less speed to do so.}
+\label{fig:thrusthold}
+\end{figure}
+
+At the expo on 2 December the twin ran for just over two hours on the same rig (Fig.~\ref{fig:expo}). The first check at the stall, at 11:38, rated the healthy propeller WARNING at 1.08 against the reference learned in the lab, and the taped one at 1.25. The healthy reference was re-learned at the stall at 11:56 (47.2 g, against 52.1 g in the lab: a different battery state, temperature and mount seating). After that, nine checks for visitors fell into two clusters: 0.92--1.02 at 1577--1589 rpm (all HEALTHY) and 1.27--1.44 at 1525--1536 rpm (all ANOMALY). We did not log which propeller was fitted for each visitor's check, so we report these as field use, not as labelled validation. The clusters are, however, separated in speed as well as in thrust, which is consistent with the labelled lab results.
+
+\begin{figure}[hbt!]
+\centering
+\includegraphics[width=0.48\textwidth]{fig_expo.pdf}\hfill
+\includegraphics[width=0.48\textwidth]{expo_stall.jpg}
+\caption{Left: every 10 \% check during the expo on 2 Dec, coloured by the twin's own verdict (propeller identity not logged). Right: the stand at the expo.}
+\label{fig:expo}
+\end{figure}
+
+\subsection{Surrogate: accuracy, uncertainty and the case for using it}
+\label{sec:gp}
+On the 30 independent test runs of the calibrated model, the GP reproduces Simulink with RMSE 8.8 rpm, 2.0 g thrust, 0.034 A current and 0.36 W power ($R^2>0.9999$), and $R^2=0.997$ for $t_{63}$ (Fig.~\ref{fig:surrogate}). Its predictive uncertainty is calibrated or slightly conservative: 100 \% of the test points lie within $\pm2\sigma$ and 90--97 \% within $\pm1\sigma$, and the mean $\sigma$ is about twice the RMSE. These are surrogate-versus-simulation numbers, not rig numbers.
+
+\begin{figure}[hbt!]
+\centering
+\includegraphics[width=\textwidth]{fig_surrogate.pdf}
+\caption{GP surrogate against Simulink on the 30-run independent test design, calibrated model ($\pm2\sigma$ bars). Simulation data.}
+\label{fig:surrogate}
+\end{figure}
+
+Table~\ref{tab:timing} answers the speed question honestly. A GP query takes 0.15 ms in MATLAB on our laptop. A steady physics solve with \texttt{fzero} takes 0.12 ms, so the GP is \emph{not} faster than the steady physics. It is about 1500 times faster than a 1.5 s Simulink run (221 ms median), which is what is needed for the dynamic output $t_{63}$. The GP is therefore justified for two reasons, not one. First, it replaces the dynamic Simulink model in the loop, which could not run at 20 Hz. Second, it supplies a predictive $\sigma$ that the MATLAB twin uses to normalise its residual, $r=(N-\hat N_{GP})/\sqrt{\sigma_{GP}^2+\sigma_{EKF}^2+15^2}$, so that the health alarm has a principled scale over the whole five-dimensional envelope. For the steady quantities alone, a twin could call \texttt{motor\_steady} directly; the deployed thrust-hold twin needs neither. A full MATLAB twin step (EKF, four GP queries, health logic) takes 6.7 ms median and 8.8 ms at the 95th percentile, 13 \% of the 50 ms budget.
+
+\begin{table}[hbt!]
+\caption{\label{tab:timing} Measured timing on the team laptop (Intel i5-10300H, 16 GB, Windows 11; MATLAB R2025b; Python 3.10)}
+\centering\small
+\begin{tabular}{@{}lrrl@{}}
+\toprule
+Step & Median (ms) & 95th pct (ms) & Calls \\
+\midrule
+GP query, one output (MATLAB \texttt{predict}) & 0.15 & 0.24 & 1000 \\
+Steady physics solve (\texttt{motor\_steady}, \texttt{fzero}) & 0.12 & 0.17 & 500 \\
+EKF step (\texttt{MotorEKF.step}, RK4 + Jacobian) & 3.25 & 4.73 & 2000 \\
+Full MATLAB twin step (\texttt{TwinCore.step}) & 6.65 & 8.79 & 1000 \\
+Simulink run, 1.5 s simulated, fast restart & 221 & 549 & 10 \\
+\midrule
+MQTT loopback round trip on the laptop (paho $\to$ amqtt $\to$ paho) & 1.36 & 3.35 & 2000 \\
+ESP32 $\to$ laptop delay above the fastest message, 1 Dec sweep & 29 & 79 & 3261 \\
+ESP32 $\to$ laptop delay above the fastest message, 30 Nov live & 24 & 57 & 854 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Latency and update rate}
+\label{sec:latency}
+The ESP32 and laptop clocks are not synchronised, so the absolute one-way delay cannot be measured from the logs. What can be measured is the delay of each message above the fastest one, after removing the 32--41 ppm drift between the two clocks; this is the variable part of the latency. Over 4115 telemetry messages in two runs the median was 24--29 ms, the 95th percentile 57--79 ms and the worst 228 ms (Fig.~\ref{fig:timing}b). The sequence counters show no lost message, and the rate was 19.6--19.9 Hz. The broker and client on the laptop add only 1.4 ms (loopback median). Almost all of the delay is the 2.4 GHz Wi-Fi hop. For a check that averages over 3.5 s, and a failsafe that trips at 1 s, these delays are harmless; they would matter for a twin closing a fast thrust loop.
+
+\begin{figure}[hbt!]
+\centering
+\includegraphics[width=\textwidth]{fig_timing.pdf}
+\caption{(a) Time per call of each twin component (log scale). (b) Distribution of the variable part of the ESP32-to-twin delay in two rig runs, and the laptop-only MQTT round trip.}
+\label{fig:timing}
+\end{figure}
+
+\subsection{Uncertainty and sensitivity}
+For $\theta_T$, a first-order error budget is
+\begin{equation}
+\frac{\delta\theta_T}{\theta_T}\approx\frac{\delta \bar T}{\bar T}+2\,\frac{\delta \bar N}{\bar N}.
+\end{equation}
+Sensor noise is negligible after averaging $\approx$70 samples: with 0.3 g and 5 rpm (1$\sigma$) per sample, the window mean is good to 0.1 \%. The measured check-to-check spread on the healthy propeller is much larger, 4.2 \%. It comes from things the twin cannot see: re-seating the propeller, load-cell zero drift between the tare and the check, and creep of the printed mount. That spread sets the thresholds. The WARNING level of 0.08 is about two healthy standard deviations, and the ANOMALY level of 0.15 about 3.5. Changes in air density and battery voltage enter $\theta_T$ only through the propeller's Reynolds number and the operating speed, and are small over one session. Over a day, as the expo showed, the reference should be re-learned. The model-based sensitivities that matter (to $K_v$, $R_m$ and the tables) were given in Sec.~\ref{sec:ident}; $\theta_T$ is insensitive to all of them.
+
+\subsection{Comparison with baselines}
+Two baselines were used. For prediction, the uncalibrated datasheet-plus-UIUC model has 20 times the thrust error of the calibrated model at the other pack voltage (64.8 g against 3.3 g, on $n=2$ steps) and 12 times at 10 \% (Table~\ref{tab:heldout}). For health estimation, the speed-only EKF of the interim design shifts by 4--28 \% under plausible parameter errors (up to 35 \% from the true value) and drifted to a false ANOMALY on the healthy propeller, whereas the thrust-based estimator separated all eight labelled checks with a margin of three standard deviations (Tables~\ref{tab:ident} and \ref{tab:checks}).
+
+\section{Discussion}
+\label{sec:discussion}
+\subsection{Limitations}
+\label{sec:limits}
+\begin{itemize}
+\item \emph{The fault tested is a taped blade.} We did not damage a propeller. Tape raises $\theta_T$; a chip or crack would lower it. The two-sided rule covers both, but the low side has only been exercised in emulation.
+\item \emph{Small labelled set.} Eight labelled checks (four of each) on one rig, one propeller type and one fault. The 95 \% intervals of the group means (Fig.~\ref{fig:theta}b) are wide, and the error rate on a larger population is unknown. The expo checks are not labelled.
+\item \emph{The thrust measurement is part of the twin.} The deployed estimator needs the load cell, so it is a ground-check twin, not an in-flight one. In flight, only the speed and voltage channels would remain, and Sec.~\ref{sec:ident} shows that those alone cannot separate propeller from motor.
+\item \emph{$c_T=1.54$ is not purely aerodynamic.} It absorbs the difference between our propeller and the UIUC one and the geometry of the load path. The lever ratio was not measured independently, so absolute thrust has an unknown scale error. Ratios such as $\theta_T$ are unaffected.
+\item \emph{Small voltage test.} The only held-out run at a second pack voltage gives two steady steps (10 and 20 \%) on an older pack. The 3.3 g result is indicative; it is not enough to claim voltage generalisation over the full range.
+\item \emph{Model range.} The calibrated model is valid between 20 and 40 \% (2800--4800 rpm); it under-predicts above, and below 2377 rpm the UIUC table is extrapolated.
+\item \emph{Motor constants.} $k_e$ and $c_P$ are not separately identified; the deployed $K_v$ of 1375 rpm/V is a point on a ridge, not a measurement.
+\end{itemize}
+
+\subsection{Scalability}
+The thrust-hold twin is 400 lines of Python with no model fitting and a 20 Hz loop that uses a few per cent of one core, so one laptop could check many units in turn. Each asset has its own MQTT topic prefix and its own healthy-reference file, so a fleet is a matter of topics and files. The physics twin scales differently: each new motor or propeller needs a calibration sweep and, for the GP, a new 130-run Simulink DOE. The architecture would carry over unchanged to a quad-rotor arm on a load cell, or to a ground test stand for an eVTOL lift fan.
+
+\subsection{Failed approaches and lessons learned}
+\label{sec:fail}
+\begin{itemize}
+\item \emph{A speed-only EKF is not enough for health.} The interim design worked in simulation because the simulated motor matched the model exactly. On the rig, small motor-constant errors became large $\theta$ errors (Sec.~\ref{sec:ident}). We should have run an identifiability check before building the twin around one estimator.
+\item \emph{Check the instruments before the experiment.} The no-propeller sweep, meant to fix $k_e$, was recorded before the voltage divider was fitted (0.85 V logged), and two 30 November runs were lost to an intermittent load-cell wire (0 g with the propeller spinning). This led to the SENSOR FAULT rule.
+\item \emph{Firmware timing.} \texttt{ledcWrite} blocked the main loop for 39 ms and cut the loop from 2000 to 25 Hz; the ESC now has its own task. A signed/unsigned comparison in the heartbeat check randomly disarmed the motor; a start-up rpm spike tripped the over-speed stop. All three were found from logs, not from the code.
+\item \emph{Printed parts creep.} Thrust rose slowly under sustained load as the mount settled, which is why the assessment window is 1.5--5 s after spin-up.
+\item \emph{Make alarms two-sided.} A twin that only looks for a loss of thrust missed the taped propeller.
+\item \emph{Re-learn the reference where you use it.} The lab reference was about 10 \% off at the expo stall, which is the size of the WARNING band.
+\end{itemize}
+
+\section{Conclusions and Future Work}
+A two-way digital twin of a UAV motor--propeller unit was built, calibrated and validated on measured data, and run live at the course expo. The calibrated physics model predicts thrust to 3.3 g RMSE on a small held-out test at a different pack voltage (two steady steps, so indicative only) and to 2.3 g on five 10 \% runs, and its thrust correction is identified to within $\pm$1.4 \% at 95 \% confidence. Its motor constants are not identifiable from steady speed, and as a result a speed-only Kalman estimate of propeller health shifts by 4--28 \% from its deployed value (up to 35 \% from the true value) under realistic parameter errors. The deployed twin therefore estimates propeller health from thrust per rpm$^2$ against a learned healthy reference, which no motor parameter can affect, and checks the motor separately through speed per volt. It classified all eight labelled blind checks correctly, with healthy and taped propellers three standard deviations apart, and it closes the loop through a thrust hold, stop rules and a heartbeat failsafe.
+
+Future work, in order of value:
+\begin{enumerate}
+\item a held-out 10--40 \% sweep on a partly discharged pack, to replace the two-point voltage test with a proper one;
+\item a larger labelled test with real chips and cracks, several propellers of the same type and a logged ground truth, to estimate false-alarm and missed-detection rates;
+\item a no-propeller sweep with valid voltage and a current sensor, to identify $k_e$ and $R_m$ directly and break the ridge;
+\item an independent check of the load path with dead weights at the propeller axis;
+\item an in-flight variant that uses ESC current telemetry in place of the load cell;
+\item a stiffer machined mount, to remove creep and the 50 \% resonance.
+\end{enumerate}
+
+\section*{Acknowledgments}
+All Praise to Allah the First and the Last, the Mighty and the One who deserves all praise.
+
+We are sincerely grateful to Dr.\ Mohammad Irfan Alam. When this course began, a digital twin was only an idea to us. Lecture by lecture and assignment by assignment, he gave us the understanding, the tools and the confidence to build one with our own hands. His feedback throughout the semester was honest and demanding. It pushed us to question our own results, to test our twin on data it had never seen, and to report what we found even when it was not what we had hoped. That made this a better twin, and made us better engineers. Everything in this report grew from what he taught us, and we thank him for his patience, his time and his belief in what students can achieve.
+
+We also thank the Department of Aerospace Engineering for providing most of the hardware and the laboratory space, and our families and friends for their patience during the long nights in the lab.
+
+\begin{thebibliography}{99}
+
+\bibitem{glaessgen2012}
+Glaessgen, E., and Stargel, D., ``The Digital Twin Paradigm for Future NASA and U.S. Air Force Vehicles,'' \emph{53rd AIAA/ASME/ASCE/AHS/ASC Structures, Structural Dynamics and Materials Conference}, AIAA Paper 2012-1818, 2012. \url{https://doi.org/10.2514/6.2012-1818}
+
+\bibitem{tuegel2011}
+Tuegel, E. J., Ingraffea, A. R., Eason, T. G., and Spottswood, S. M., ``Reengineering Aircraft Structural Life Prediction Using a Digital Twin,'' \emph{International Journal of Aerospace Engineering}, Vol.~2011, 2011, Paper 154798. \url{https://doi.org/10.1155/2011/154798}
+
+\bibitem{grieves2017}
+Grieves, M., and Vickers, J., ``Digital Twin: Mitigating Unpredictable, Undesirable Emergent Behavior in Complex Systems,'' \emph{Transdisciplinary Perspectives on Complex Systems}, edited by F.-J. Kahlen, S. Flumerfelt, and A. Alves, Springer, Cham, 2017, pp.~85--113. \url{https://doi.org/10.1007/978-3-319-38756-7_4}
+
+\bibitem{rasheed2020}
+Rasheed, A., San, O., and Kvamsdal, T., ``Digital Twin: Values, Challenges and Enablers From a Modeling Perspective,'' \emph{IEEE Access}, Vol.~8, 2020, pp.~21980--22012. \url{https://doi.org/10.1109/ACCESS.2020.2970143}
+
+\bibitem{fuller2020}
+Fuller, A., Fan, Z., Day, C., and Barlow, C., ``Digital Twin: Enabling Technologies, Challenges and Open Research,'' \emph{IEEE Access}, Vol.~8, 2020, pp.~108952--108971. \url{https://doi.org/10.1109/ACCESS.2020.2998358}
+
+\bibitem{kapteyn2022}
+Kapteyn, M. G., Knezevic, D. J., Huynh, D. B. P., Tran, M., and Willcox, K. E., ``Data-Driven Physics-Based Digital Twins via a Library of Component-Based Reduced-Order Models,'' \emph{International Journal for Numerical Methods in Engineering}, Vol.~123, No.~13, 2022, pp.~2986--3003. \url{https://doi.org/10.1002/nme.6423}
+
+\bibitem{kapteyn2021}
+Kapteyn, M. G., Pretorius, J. V. R., and Willcox, K. E., ``A Probabilistic Graphical Model Foundation for Enabling Predictive Digital Twins at Scale,'' \emph{Nature Computational Science}, Vol.~1, No.~5, 2021, pp.~337--347. \url{https://doi.org/10.1038/s43588-021-00069-0}
+
+\bibitem{mcquarrie2021}
+McQuarrie, S. A., Huang, C., and Willcox, K. E., ``Data-Driven Reduced-Order Models via Regularised Operator Inference for a Single-Injector Combustion Process,'' \emph{Journal of the Royal Society of New Zealand}, Vol.~51, No.~2, 2021, pp.~194--211. \url{https://doi.org/10.1080/03036758.2020.1863237}
+
+\bibitem{yu2019}
+Yu, Y., Yao, H., and Liu, Y., ``Aircraft Dynamics Simulation Using a Novel Physics-Based Learning Method,'' \emph{Aerospace Science and Technology}, Vol.~87, 2019, pp.~254--264. \url{https://doi.org/10.1016/j.ast.2019.02.021}
+
+\bibitem{gauthier2023}
+Gauthier, D. J., Biederman, N., Gyovai, B., and Wilhelm, J. P., ``Digital Twin of a DC Brushless Electric Motor-Propeller System with Application to Drone Dynamics,'' arXiv preprint 2312.09981, 2023.
+
+\bibitem{vigneswaran2025}
+Vigneswaran, C. M., Induja, J., Bharath, K. S., Spoorthi, M. J., and Chethana, R., ``A Test Rig for an Aircraft Propeller Powered by Battery Motor,'' \emph{Journal of Aviation Technology and Engineering}, Vol.~14, No.~2, 2025, Article~8.
+
+\bibitem{raue2009}
+Raue, A., Kreutz, C., Maiwald, T., Bachmann, J., Schilling, M., Klingm\"uller, U., and Timmer, J., ``Structural and Practical Identifiability Analysis of Partially Observed Dynamical Models by Exploiting the Profile Likelihood,'' \emph{Bioinformatics}, Vol.~25, No.~15, 2009, pp.~1923--1929. \url{https://doi.org/10.1093/bioinformatics/btp358}
+
+\bibitem{gutenkunst2007}
+Gutenkunst, R. N., Waterfall, J. J., Casey, F. P., Brown, K. S., Myers, C. R., and Sethna, J. P., ``Universally Sloppy Parameter Sensitivities in Systems Biology Models,'' \emph{PLoS Computational Biology}, Vol.~3, No.~10, 2007, e189. \url{https://doi.org/10.1371/journal.pcbi.0030189}
+
+\bibitem{ljung1999}
+Ljung, L., \emph{System Identification: Theory for the User}, 2nd ed., Prentice Hall, Upper Saddle River, NJ, 1999.
+
+\bibitem{interim2026}
+Attahiru, A. A., and Musa, I., ``A Hybrid Physics--Surrogate Digital Twin for Anomaly Detection of a Small UAV Motor--Propeller Unit: Interim Model Development,'' AE 541 interim paper, King Fahd University of Petroleum \& Minerals, Nov. 2026.
+
+\bibitem{brandt2011}
+Brandt, J. B., and Selig, M. S., ``Propeller Performance Data at Low Reynolds Numbers,'' \emph{49th AIAA Aerospace Sciences Meeting}, AIAA Paper 2011-1255, 2011. \url{https://doi.org/10.2514/6.2011-1255}; data from the UIUC Propeller Data Site, Vol.~1, file \texttt{apcsf\_10x4.7\_static\_kt0835.txt}.
+
+\bibitem{efron1993}
+Efron, B., and Tibshirani, R. J., \emph{An Introduction to the Bootstrap}, Chapman \& Hall, New York, 1993.
+
+\bibitem{rasmussen2006}
+Rasmussen, C. E., and Williams, C. K. I., \emph{Gaussian Processes for Machine Learning}, MIT Press, Cambridge, MA, 2006.
+
+\bibitem{mckay1979}
+McKay, M. D., Beckman, R. J., and Conover, W. J., ``A Comparison of Three Methods for Selecting Values of Input Variables in the Analysis of Output from a Computer Code,'' \emph{Technometrics}, Vol.~21, No.~2, 1979, pp.~239--245. \url{https://doi.org/10.2307/1268522}
+
+\bibitem{forrester2008}
+Forrester, A. I. J., S\'obester, A., and Keane, A. J., \emph{Engineering Design via Surrogate Modelling: A Practical Guide}, Wiley, Chichester, 2008. \url{https://doi.org/10.1002/9780470770801}
+
+\bibitem{kalman1960}
+Kalman, R. E., ``A New Approach to Linear Filtering and Prediction Problems,'' \emph{Journal of Basic Engineering}, Vol.~82, No.~1, 1960, pp.~35--45. \url{https://doi.org/10.1115/1.3662552}
+
+\bibitem{simon2006}
+Simon, D., \emph{Optimal State Estimation: Kalman, $H_\infty$, and Nonlinear Approaches}, Wiley, Hoboken, NJ, 2006.
+
+\bibitem{plett2004}
+Plett, G. L., ``Extended Kalman Filtering for Battery Management Systems of LiPB-Based HEV Battery Packs: Part 1. Background,'' \emph{Journal of Power Sources}, Vol.~134, No.~2, 2004, pp.~252--261. \url{https://doi.org/10.1016/j.jpowsour.2004.02.031}
+
+\bibitem{mqtt5}
+Banks, A., Briggs, E., Borgendale, K., and Gupta, R. (eds.), ``MQTT Version 5.0,'' OASIS Standard, 7 March 2019.
+
+\end{thebibliography}
+
+\clearpage
+\appendix
+\sloppy\emergencystretch=3em
+
+\section{Hardware}
+\label{app:hw}
+\subsection{Bill of materials}
+\begin{table}[H]
+\caption{\label{tab:bom} Bill of materials. ``Dept.'': provided by the Department of Aerospace Engineering; the other items were bought by the team.}
+\centering\small
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{5.2cm}>{\raggedright\arraybackslash}p{6.2cm}rr@{}}
+\toprule
+Item & Purpose & Qty & Cost (SAR) \\
+\midrule
+A2217/8T 1100KV brushless outrunner & asset under test & 1 & Dept. \\
+1045 propellers (pusher) & asset; one kept healthy, one taped & 4 & Dept. \\
+Skywalker 40A V2 ESC & motor drive & 1 & Dept. \\
+3S LiPo, 4200 mAh (and older 3S pack) & power & 2 & Dept. \\
+ESP32 DevKit V1 (failed 1 Dec) & data acquisition, failsafe & 1 & Dept. \\
+ESP32-S3 DevKit (replacement) & data acquisition, failsafe & 1 & 50 \\
+FC-51 IR obstacle sensor & rotor speed & 1 & Dept. \\
+5 kg bar load cell + HX711 & thrust & 1 & 51 \\
+BMP280 & pressure, temperature (density) & 1 & Dept. \\
+MPU6050 (GY-521) & vibration & 1 & Dept. \\
+Resistors 100 k$\Omega$, 2$\times$10 k$\Omega$ & battery divider & 3 & Dept. \\
+PETG filament (six printed parts), M3 hardware, bench clamp & stand & -- & Dept. \\
+Breadboard, jumper wires, XT60 leads & wiring & -- & Dept. \\
+\midrule
+Laptop (Intel i5-10300H, 16 GB, Windows 11) & broker, twins, dashboard & 1 & existing \\
+\midrule
+Total bought by the team & & & 101 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{CAD, wiring and datasheets}
+The stand is generated by CadQuery scripts in \texttt{src/project/cad/}; STEP and STL files for all six parts are included. Figure~\ref{fig:wiring} is the wiring as first built on the ESP32 DevKit. After the board failed on 1 December the ESP32-S3 used IR on GPIO 5, battery sense on GPIO 4, I$^2$C on GPIO 8/9, the ESC on GPIO 18 and the HX711 on GPIO 16/17 (\texttt{esp32\_twin\_rig.ino}). Datasheet values used in the model are listed in \texttt{models/params.json} with their sources. The UIUC propeller data and its provenance are in \texttt{data/raw/literature/}.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{page1.png}
+\caption{Rig wiring (ESP32 DevKit build; the ESP32-S3 pin map is given in the text).}
+\label{fig:wiring}
+\end{figure}
+
+\subsection{Calibration and safety}
+\begin{itemize}
+\item Load cell: HX711 scale of 207.09 counts/g from a 45 g reference mass (28 Nov). Thrust sign flipped after the 30 November run, where thrust read negative. Tare before each run with the motor stopped.
+\item Battery divider: nominal ratio 6.0, checked with a multimeter.
+\item ESC: end points 1100 and 1940 $\mu$s, calibrated without the propeller.
+\item FC-51: one reflective marker on the bell, sensitivity set so the LED toggles once per revolution by hand.
+\item Safety: propeller off for first power-up and ESC calibration; arming only at zero throttle; 1 s heartbeat failsafe; firmware throttle cap; stop rules in the twin; bench clamp; nobody in the propeller plane.
+\end{itemize}
+
+\section{Software}
+\label{app:sw}
+\subsection{Package structure}
+The code and data are submitted as separate files alongside this PDF, as one ZIP of the folder \texttt{Team08\_DigitalTwin/}. The listing below shows what the folder contains; all paths in this report are relative to it. Table~\ref{tab:layout} maps the folders required by the course (Sec.~7 of the expectations) to ours: the working project tree is kept intact under \texttt{src/project/} because its MATLAB and Python files find each other by relative path.
+\begin{footnotesize}
+\begin{verbatim}
+README.md, requirements.txt
+data/raw/rig_runs/        every rig log (CSV) and the first-spin serial log, unedited
+data/raw/doe/             DOE designs and Simulink results, GP test predictions
+data/raw/literature/      UIUC APC SF 10x4.7 static data and SOURCES.md
+data/processed/           steady steps, train/test sets, theta, latency, timing (generated)
+data/data_dictionary.md   every column of every file
+models/                   params.json, params_calibrated.json, surrogate.mat,
+                          healthy_prop.json, sysid_results.json, identifiability.json, latency.json
+src/project/              the working project tree, unchanged so its relative paths work:
+   firmware/              ESP32 firmware (acquisition), sensor_check, hx711_calibrate
+   model/                 Simulink build, motor_steady, MotorEKF, TwinCore, calibration (modelling)
+   app/                   PropulsionTwinApp.m, MATLAB dashboard
+   tools/                 twin_dashboard.py + dashboard/ (deployed twin, web UI), rig_sweep.py,
+                          rig_emulator.py, start_broker.py
+   cad/                   CadQuery sources, STEP/STL
+src/analysis/             twinlib.py, sysid_validation.py, ekf_identifiability.py,
+                          latency.py, matlab_timing.m (this report's analyses)
+notebooks/                01_validation_walkthrough.ipynb: main validation from the raw logs
+figures/make_figures.py   regenerates Figs. 3-10 of this report into figures/out/
+\end{verbatim}
+\end{footnotesize}
+
+\begin{table}[H]
+\caption{\label{tab:layout} Course folder structure mapped to the package}
+\centering\footnotesize
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{2.8cm}>{\raggedright\arraybackslash}p{12.6cm}@{}}
+\toprule
+Course folder & In \texttt{Team08\_DigitalTwin/} \\
+\midrule
+\texttt{src/acquisition/} & \texttt{src/project/firmware/} (rig firmware, sensor check, HX711 calibration); \texttt{src/project/tools/rig\_sweep.py}, \texttt{serial\_watch.py}, \texttt{start\_broker.py} \\
+\texttt{src/modelling/} & \texttt{src/project/model/} (Simulink build, steady model, calibration, DOE, GP fit); \texttt{src/project/doe/}; \texttt{src/analysis/} \\
+\texttt{src/twin/} & \texttt{src/project/tools/twin\_dashboard.py} (deployed twin); \texttt{TwinCore.m}, \texttt{MotorEKF.m}, \texttt{start\_twin.m}; \texttt{rig\_emulator.py} \\
+\texttt{src/dashboard/} & \texttt{src/project/tools/dashboard/} (web UI); \texttt{src/project/app/PropulsionTwinApp.m} \\
+\texttt{notebooks/} & \texttt{notebooks/01\_validation\_walkthrough.ipynb} \\
+\texttt{figures/} & \texttt{figures/make\_figures.py} $\to$ \texttt{figures/out/} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Versions and environment}
+Windows 11 Home; Intel i5-10300H, 16 GB. MATLAB R2025b with Simulink and the Statistics and Machine Learning Toolbox. Python 3.10.11 with numpy 2.2.6, scipy 1.15.3, matplotlib 3.10.9, Pillow 12.3.0, paho-mqtt 2.1.0 and amqtt 0.12.1; the notebook adds jupyter 1.1.1, nbconvert 7.17.2 and ipykernel 7.3.0. All versions are pinned in \texttt{requirements.txt}. The reproduce commands of App.~\ref{app:sw}.E were tested on a clean copy of the folder with a fresh virtual environment built only from \texttt{requirements.txt}: they ran without editing any path, and every regenerated file in \texttt{data/processed/} and \texttt{models/} was byte-identical to the one submitted. Arduino CLI with the Espressif ESP32 core; libraries PubSubClient, ArduinoJson, Adafruit BMP280/BME280 and HX711 (bogde); the MPU6050 is read with raw I$^2$C. Third-party code is used only through these libraries; the UIUC data are credited in \texttt{SOURCES.md}.
+
+\subsection{Communication}
+MQTT 3.1.1 over the laptop hotspot, broker \texttt{amqtt} on port 1883. Topics under \texttt{uavtwin/<asset>/}: \texttt{telemetry} (rig $\to$ twin, 20 Hz JSON: \texttt{t\_ms, seq, u, u\_cmd, u\_limit, armed, twin, rpm, vb, vib, rho, temp\_c, press\_pa, hum, T\_g, tare\_n, loop\_hz}), \texttt{twin} (twin $\to$ rig, 5 Hz: status, \texttt{u\_limit}, $\theta$), \texttt{cmd} (arm, throttle, tare), \texttt{status} (online/offline, last will). Wi-Fi credentials live in \texttt{secrets.h}, which is not in the package; copy \texttt{secrets.h.example} to \texttt{secrets.h} and fill it in.
+
+\subsection{Dashboard}
+The web dashboard (\texttt{tools/dashboard/index.html}, served by \texttt{twin\_dashboard.py} on port 8080) shows the status card, propeller and motor verdicts, live thrust, speed and throttle, and an event log; buttons Zero, Learn healthy, Check and STOP. The MATLAB app adds a 3D rig view and residual plots. Figure~\ref{fig:dash} shows the dashboard after a taped-propeller check.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\textwidth]{dashboard_anomaly.png}
+\caption{Web dashboard during a taped-propeller check (screen capture, unedited).}
+\label{fig:dash}
+\end{figure}
+
+\subsection{How to run and reproduce}
+\begin{footnotesize}
+\begin{verbatim}
+pip install -r requirements.txt
+# reproduce every number and figure of Sec. VI from the logged data (no hardware)
+python src/analysis/sysid_validation.py      # Tables 3, 4, 6; data/processed/*
+python src/analysis/ekf_identifiability.py   # Table 5
+python src/analysis/latency.py logs          # Table 7, Fig. 10b
+python figures/make_figures.py               # Figs. 3-10 -> figures/out/
+cd notebooks && jupyter nbconvert --to notebook --execute --inplace \
+    01_validation_walkthrough.ipynb && cd ..
+# measured on the laptop (optional, needs MATLAB / the broker)
+cd src/analysis
+matlab -batch "matlab_timing('../project/model','../../data/processed/matlab_timing.csv')"
+python src/project/tools/start_broker.py   # in a second terminal:
+python src/analysis/latency.py loopback
+# run the twin
+python src/project/tools/start_broker.py
+python src/project/tools/twin_dashboard.py            # then open http://localhost:8080
+python src/project/tools/rig_emulator.py    # software rig, no hardware
+\end{verbatim}
+\end{footnotesize}
+
+\section{Data Set}
+\label{app:data}
+\subsection{Experiments and test matrix}
+\begin{table}[H]
+\caption{\label{tab:runs} Every rig run (all in \texttt{data/raw/rig\_runs/}); 20 Hz unless stated}
+\centering\footnotesize
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{5.0cm}>{\raggedright\arraybackslash}p{6.0cm}>{\raggedright\arraybackslash}p{4.6cm}@{}}
+\toprule
+File & Content & Use \\
+\midrule
+\texttt{serial\_log\_29Nov\_first\_spin.txt} & first spin, unclamped base & bring-up only \\
+\texttt{20261130\_114151\_noprop} & no propeller, 20--50 \%; no voltage (divider not fitted) & excluded from fitting \\
+\texttt{20261130\_133605\_rigidity}, \texttt{\_135439\_thrustcheck} & load cell read $\approx$0 g with propeller spinning (wire fault) & excluded \\
+\texttt{20261130\_222521\_live\_thrustcheck} & 10, 20 \%, 11.5 V, MATLAB twin live; thrust sign $-1$ & \textbf{Test V} ($n=2$ steps); latency \\
+\texttt{20261201\_110827\_sweep} & 20--60 \% $\times$3 repeats, 8 s holds, coast-downs, 12.4 V & 20--40 \%: \textbf{Train}; 50--60 \%: \textbf{Test U}; $J$; latency \\
+\texttt{20261201\_110827\_sweep\_20to40} & the 20--40 \% part of the same log & MATLAB calibration input \\
+\texttt{20261201\_2102}--\texttt{2122\_thrusthold} (3) & thrust-hold tuning, 11.4 V pack & development \\
+\texttt{20261201\_212622\_thrusthold} & healthy propeller learned (reference) & sets $k_h$; \textbf{Test 10} (not used in fitting) \\
+\texttt{20261201\_214537\_thrusthold} & 6 blind checks incl.\ first ESP32-S3 run & \textbf{Test 10}; Table~\ref{tab:checks} \\
+\texttt{20261202\_001615}, \texttt{\_044834}, \texttt{\_080617}, \texttt{\_090141} & development and rehearsal & not used \\
+\texttt{20261202\_081259\_thrusthold} & 2 blind checks & \textbf{Test 10}; Table~\ref{tab:checks} \\
+\texttt{20261202\_113804\_thrusthold} & expo, 11:38--13:44 & field use, Fig.~\ref{fig:expo} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Data dictionary and cleaning}
+Sweep logs (\texttt{rig\_sweep.py}) have the columns \texttt{wall\_s} (laptop arrival time, s), \texttt{t\_rig\_s} (ESP32 time, s), \texttt{seq}, \texttt{phase} (settle, zero, steady, coast, idle), \texttt{step\_id}, \texttt{u\_target}, \texttt{u} (applied throttle), \texttt{u\_cmd}, \texttt{u\_limit}, \texttt{armed}, \texttt{rpm}, \texttt{vb} (V), \texttt{vib} (m/s$^2$ rms), \texttt{rho} (kg/m$^3$), \texttt{temp\_c}, \texttt{press\_pa}, \texttt{hum}, \texttt{T\_g} (g), \texttt{tare\_n}, \texttt{twin}. Thrust-hold logs (\texttt{twin\_dashboard.py}) have \texttt{wall\_s, mode, u\_cmd, rpm, T\_g, T\_f, T\_hat, T\_target, theta, effort, status, vb, vib, u\_applied}. The full dictionary is \texttt{data/data\_dictionary.md}. Raw files are never edited. Cleaning is done in code (\texttt{twinlib.py}): rows without a sequence number are dropped; rows are sorted by arrival time; load-cell zero drift is removed as in Sec.~\ref{sec:modelsysid}; the first 3 s of each steady step are discarded; the thrust sign of the 30 November run is flipped. The exact train/test split is written to \texttt{data/processed/steps\_train\_1Dec\_20-40pct.csv}, \texttt{steps\_testV\_30Nov\_11V.csv}, \texttt{steps\_testU\_1Dec\_50-60pct.csv} and \texttt{checks\_10pct\_labelled.csv}. The labels of the blind checks come from the team's run log; the expo checks carry no labels.
+
+\section{Additional Results}
+\label{app:extra}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\textwidth]{live_run_30Nov.pdf}
+\caption{First live run with the MATLAB twin, 30 Nov 22:25, before calibration: the uncalibrated twin flagged the healthy propeller as ANOMALY at 20 \%. This run motivated the calibration and is now Test V.}
+\label{fig:live30}
+\end{figure}
+
+Approaches tried and dropped: (i) the speed-only EKF as the health estimator (Sec.~\ref{sec:ident}); (ii) fitting $k_e$ from the no-propeller sweep (no voltage); (iii) a long thrust-averaging window, abandoned because of mount creep; (iv) a one-sided ``loss of thrust'' alarm (missed the taped propeller); (v) driving the ESC from the main loop (39 ms blocking). The software rig emulator (\texttt{rig\_emulator.py}) was used to test the twin logic before hardware runs; on 1 December it held 46 g at 9.8 \% for a healthy emulated propeller and needed 11.1 \% with $\theta=0.8$, raising ANOMALY. These are emulator results and are not used as evidence anywhere above.
+
+\section{Project Management}
+\label{app:pm}
+\begin{table}[H]
+\caption{\label{tab:timeline} Timeline actually followed}
+\centering\small
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}p{13.2cm}@{}}
+\toprule
+Date & Work \\
+\midrule
+Oct--mid Nov & proposal; literature; architecture; Simulink model; DOE and GP; EKF; emulator; CAD of the stand \\
+Interim (Nov) & interim paper (simulation only); parts ordered \\
+28 Nov & stand printed and assembled; load cell calibrated \\
+29 Nov & first spin (unclamped) \\
+30 Nov & clamp; no-prop sweep; load-cell wire fault found and fixed; first live MATLAB-twin run 22:25 \\
+1 Dec & calibration sweep 11:08; MATLAB calibration; identifiability problem seen; thrust-hold twin written and tuned; healthy learned 21:26; blind checks 21:45--21:57; ESP32 failed 21:59; ESP32-S3 running 23:10 \\
+2 Dec & morning checks 08:13--08:16; expo 11:38--13:44 (Gold award) \\
+3--12 Dec & held-out validation, system identification, identifiability, timing; this report; code package \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Main problems and fixes: the load-cell wire fault (re-crimped; SENSOR FAULT rule added); the burned ESP32 (replaced by an ESP32-S3, firmware re-pinned overnight); three firmware timing bugs (Sec.~\ref{sec:fail}); the late divider (no voltage for the no-prop sweep); mount creep (short assessment window).
+
+\section{Individual Task Map}
+\label{app:taskmap}
+M1: Ahmad Adeiza Attahiru, main role: twin software, modelling and integration. M2: Ismail Musa, main role: rig hardware, sensors and experiments. Codes: L lead, C contributed, R reviewed.
+
+{\small
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.6cm}>{\raggedright\arraybackslash}p{6.0cm}cc>{\raggedright\arraybackslash}p{7.4cm}@{}}
+\caption{\label{tab:taskmap} Individual task map (M1 Attahiru, M2 Musa)}\\
+\toprule
+\# & Task & M1 & M2 & Evidence \\
+\midrule
+\endhead
+\multicolumn{5}{@{}l}{\emph{A. Project definition and management}} \\
+A1 & Topic selection, motivation, proposal & L & C & proposal; Sec.~I \\
+A2 & Literature review and novelty & C & L & Sec.~I, references \\
+A3 & Twin architecture (six elements) & L & R & Sec.~\ref{sec:arch}, Fig.~\ref{fig:arch} \\
+A4 & Planning, scheduling, coordination, procurement & C & L & BOM (App.~\ref{app:hw}); Table~\ref{tab:timeline} \\
+\multicolumn{5}{@{}l}{\emph{B. Physical system}} \\
+B1 & Mechanical design / CAD & L & C & \texttt{src/project/cad/} (CadQuery); Fig.~\ref{fig:rig} \\
+B2 & Fabrication and assembly & C & L & printed stand, clamp; photos Fig.~\ref{fig:rig}, \ref{fig:expo} \\
+B3 & Electronics, wiring and power & C & L & Fig.~\ref{fig:wiring}; divider; ESP32-S3 swap 1 Dec \\
+B4 & Sensor selection, installation, calibration & C & L & Table~\ref{tab:sensors}; App.~\ref{app:hw}; \texttt{hx711\_calibrate} \\
+B5 & Actuator, feedback hardware, safety & C & L & ESC set-up, guard, clamp, safety procedure (App.~\ref{app:hw}); firmware failsafe (Sec.~\ref{sec:sync}) \\
+\multicolumn{5}{@{}l}{\emph{C. Data acquisition and communication}} \\
+C1 & Firmware / data acquisition & L & C & \texttt{src/project/firmware/} \\
+C2 & MQTT pipeline & L & R & \texttt{start\_broker.py}; topics (App.~\ref{app:sw}) \\
+C3 & Logging, storage, time-stamping & L & C & \texttt{rig\_sweep.py}, \texttt{twin\_dashboard.py} logs \\
+C4 & Experiment design and test-matrix execution & C & L & Table~\ref{tab:runs}; blind checks Table~\ref{tab:checks} \\
+C5 & Cleaning, pre-processing, data dictionary & L & C & \texttt{twinlib.py}; \texttt{data\_dictionary.md} \\
+\multicolumn{5}{@{}l}{\emph{D. Modelling}} \\
+D1 & Physics-based model & L & C & \texttt{src/project/model/}; Sec.~\ref{sec:model} \\
+D2 & Data-driven model & L & R & GP training (\texttt{surrogate\_fit.m}) \\
+D3 & Hybrid / surrogate model & L & R & Sec.~\ref{sec:modelgp}, \ref{sec:gp} \\
+D4 & Verification, validation, uncertainty & L & C & Sec.~\ref{sec:results}; \texttt{src/analysis/} \\
+\multicolumn{5}{@{}l}{\emph{E. Twin integration and use}} \\
+E1 & Synchronisation / estimation & L & R & \texttt{MotorEKF.m}; Eq.~(\ref{eq:thetaT}) \\
+E2 & Real-time loop and feedback to the rig & L & C & \texttt{twin\_dashboard.py}; failsafe \\
+E3 & Dashboard and visualisation & L & C & \texttt{tools/dashboard/}, \texttt{app/}; Fig.~\ref{fig:dash} \\
+E4 & Use-case scenarios & C & L & blind propeller checks; expo demonstrations (Sec.~\ref{sec:checks}) \\
+E5 & End-to-end testing and debugging & C & L & rig bring-up, load-cell fault, board swap; firmware bugs (Sec.~\ref{sec:fail}) \\
+\multicolumn{5}{@{}l}{\emph{F. Deliverables}} \\
+F1 & Interim paper and Q\&A & L & C & interim paper \\
+F2 & Expo poster, display and live demo & C & L & poster; stall set-up and demo, 2 Dec \\
+F3 & Report: Abstract, Introduction, Conclusions & L & R & this report \\
+F4 & Report: System, Architecture, Modelling & L & C & Secs.~II--IV \\
+F5 & Report: Results, Validation, Discussion & L & R & Secs.~VI--VII \\
+F6 & Figures, tables, AIAA formatting & L & C & \texttt{figures/make\_figures.py} \\
+F7 & Appendices, code documentation, README & C & L & Apps.~A--G; \texttt{README.md} \\
+\bottomrule
+\end{longtable}}
+
+\begin{table}[H]
+\caption{\label{tab:effort} Effort summary and declaration}
+\centering\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+ & M1 Attahiru & M2 Musa & Total \\
+\midrule
+Number of tasks led (L) & 19 & 11 & 30 \\
+Approximate hours spent & 220 & 216 & 436 \\
+Agreed share of total effort & 50.5 \% & 49.5 \% & 100 \% \\
+\addlinespace[10pt]
+\bottomrule
+\end{tabular}
+\end{table}
+
+\noindent We confirm that this task map is a true record of each member's contribution and that every member has read and agrees with it.
+
+\section{Use of AI Tools}
+\label{app:ai}
+We used Claude (Anthropic) as a coding and writing assistant throughout the project. It helped draft and debug the firmware, the MATLAB and Python twin code, and the analysis and figure scripts, and it suggested the identifiability experiment and the held-out split. Every measurement in this report was taken on the rig by the team, and every number was produced by the scripts in the package from the logged data. We reviewed, ran and tested all code, checked every figure against the data, and take full responsibility for the content. No AI tool generated data.
+
+\end{document}

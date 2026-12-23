@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Propulsion Twin Monitor</title>
+<style>
+  :root {
+    --bg: #070d14; --side: #0a121b; --card: #0e1823; --card2: #111e2b; --line: #1c2c3c; --text: #e6eef5; --muted: #7f93a6;
+    --cyan: #2fd3c8; --cyan-d: #1a8f88; --warm: #ff9a4d; --good: #22c55e; --warn: #f5b301; --crit: #ef4444; --blue: #4f8fe8;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body { background: var(--bg); color: var(--text); font-family: "Segoe UI", system-ui, Arial, sans-serif; font-size: 14px; }
+  .mono { font-family: "Cascadia Mono", Consolas, "Segoe UI Mono", monospace; }
+  .app { display: grid; grid-template-columns: 230px 1fr; min-height: 100vh; }
+  aside { background: var(--side); border-right: 1px solid var(--line); padding: 18px 14px; display: flex; flex-direction: column; gap: 18px; }
+  .brand { display: flex; gap: 10px; align-items: center; }
+  .brand .mk { width: 38px; height: 38px; border-radius: 9px; border: 1.5px solid var(--cyan); display: grid; place-items: center; }
+  .brand b { font-size: 15px; letter-spacing: .06em; } .brand small { display: block; color: var(--muted); font-size: 10.5px; letter-spacing: .14em; }
+  .sec { color: var(--muted); font-size: 10.5px; letter-spacing: .14em; text-transform: uppercase; margin-bottom: 8px; }
+  .ctl { display: flex; flex-direction: column; gap: 8px; }
+  button { font: inherit; color: var(--text); background: var(--card2); border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px;
+           text-align: left; cursor: pointer; display: flex; gap: 10px; align-items: center; }
+  button:hover { border-color: var(--cyan-d); }
+  button .n { width: 20px; height: 20px; border-radius: 50%; background: var(--cyan); color: #04121a; font-weight: 800; font-size: 11px; display: grid; place-items: center; }
+  button.stop { background: #3a0f12; border-color: #7a1d22; color: #ffd6d6; font-weight: 700; justify-content: center; font-size: 15px; padding: 14px; }
+  button.stop:hover { background: #551419; }
+  .story { color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+  .story b { color: var(--text); }
+  .who { margin-top: auto; color: var(--muted); font-size: 11.5px; line-height: 1.5; border-top: 1px solid var(--line); padding-top: 12px; }
+  .who b { color: var(--text); }
+  main { padding: 18px 22px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  .top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+  h1 { font-size: 22px; font-weight: 700; } .sub { color: var(--muted); font-size: 13px; margin-top: 3px; }
+  .pills { display: flex; gap: 8px; flex-wrap: wrap; }
+  .pill { border: 1px solid var(--line); background: var(--card); border-radius: 7px; padding: 6px 10px; font-size: 12px; color: var(--muted); display: flex; gap: 7px; align-items: center; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .dot.on { background: var(--good); box-shadow: 0 0 8px var(--good); } .dot.off { background: var(--crit); }
+  .grid { display: grid; grid-template-columns: 1.5fr 1fr 1fr 1fr 1fr; gap: 12px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; min-width: 0; }
+  .card h3 { font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); font-weight: 600; margin-bottom: 8px; }
+  .status { display: flex; gap: 16px; align-items: center; border-width: 2px; transition: border-color .3s, background .3s; }
+  .status .light { width: 62px; height: 62px; border-radius: 50%; display: grid; place-items: center; font-size: 34px; font-weight: 900; color: #071015;
+                   background: var(--muted); flex: 0 0 auto; transition: background .3s, box-shadow .3s; }
+  .status .st { font-size: clamp(20px, 1.7vw, 30px); font-weight: 800; letter-spacing: .02em; line-height: 1.05; }
+  .status > div:last-child { min-width: 0; overflow-wrap: anywhere; }
+  .status .msg { color: var(--muted); font-size: 12.5px; margin-top: 6px; line-height: 1.4; }
+  .status.HEALTHY { border-color: var(--good); background: rgba(34,197,94,.07); } .status.HEALTHY .light { background: var(--good); box-shadow: 0 0 26px rgba(34,197,94,.6); }
+  .status.WARNING { border-color: var(--warn); background: rgba(245,179,1,.07); } .status.WARNING .light { background: var(--warn); box-shadow: 0 0 26px rgba(245,179,1,.6); }
+  .status.ANOMALY { border-color: var(--crit); background: rgba(239,68,68,.09); } .status.ANOMALY .light { background: var(--crit); box-shadow: 0 0 30px rgba(239,68,68,.7); animation: pulse 1s infinite; }
+  .status.SENSOR { border-color: #a78bfa; background: rgba(167,139,250,.08); } .status.SENSOR .light { background: #a78bfa; }
+  .status.LEARNING .light, .status.CHECKING .light { background: var(--blue); } .status.LEARNING, .status.CHECKING { border-color: var(--blue); }
+  @keyframes pulse { 50% { box-shadow: 0 0 6px rgba(239,68,68,.3); } }
+  .ringcard { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+  .ring { position: relative; width: 112px; height: 112px; }
+  .ring svg { width: 112px; height: 112px; transform: rotate(-90deg); }
+  .ring .val { position: absolute; inset: 0; display: grid; place-items: center; font-size: 24px; font-weight: 800; }
+  .ring .val small { display: block; font-size: 10px; color: var(--muted); font-weight: 600; letter-spacing: .1em; margin-top: -4px; }
+  .ringcard .cap { color: var(--muted); font-size: 12px; margin-top: 6px; }
+  .kv { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; }
+  .kv .card .v { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .kv .card .v small { font-size: 12px; color: var(--muted); font-weight: 400; margin-left: 3px; }
+  .kv .card .d { color: var(--muted); font-size: 11.5px; margin-top: 2px; }
+  .charts { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; }
+  .chart h3 { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+  .key { display: inline-flex; gap: 5px; align-items: center; text-transform: none; letter-spacing: 0; font-weight: 400; font-size: 11.5px; }
+  .sw { width: 14px; height: 3px; border-radius: 2px; display: inline-block; }
+  canvas { width: 100%; height: 170px; display: block; }
+  .bottom { display: grid; grid-template-columns: 1fr 1.2fr; gap: 12px; }
+  .log { height: 190px; overflow: auto; font-size: 12.5px; display: flex; flex-direction: column; gap: 4px; }
+  .log div { display: grid; grid-template-columns: 64px 1fr; gap: 8px; padding: 3px 0; border-bottom: 1px solid rgba(28,44,60,.6); }
+  .log .t { color: var(--muted); } .log .good { color: var(--good); } .log .warn { color: var(--warn); } .log .crit { color: var(--crit); font-weight: 600; }
+  .loop { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 12.5px; }
+  .loop span { border: 1px solid var(--line); border-radius: 7px; padding: 6px 9px; background: var(--card2); transition: all .25s; }
+  .loop span.hot { border-color: var(--cyan); color: var(--cyan); box-shadow: 0 0 12px rgba(47,211,200,.35); }
+  .loop i { color: var(--muted); font-style: normal; }
+  .toast { position: fixed; right: 18px; bottom: 18px; background: var(--card2); border: 1px solid var(--line); border-radius: 9px; padding: 10px 14px; display: none; }
+  @media (max-width: 1200px) { .grid { grid-template-columns: 1fr 1fr; } .kv { grid-template-columns: repeat(3, 1fr); } .charts, .bottom { grid-template-columns: 1fr; } }
+
+  /* ---------- live rig twin panel ---------- */
+  .twocol { display: grid; grid-template-columns: minmax(300px, 0.62fr) 2.4fr; gap: 12px; align-items: start; }
+  .rest { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  .rigcard { position: sticky; top: 12px; display: flex; flex-direction: column; gap: 8px; }
+  .rigwrap { display: grid; grid-template-columns: 1fr 34px; gap: 10px; align-items: stretch; }
+  .rigstage { position: relative; width: 100%; aspect-ratio: 520 / 733; border-radius: 10px; overflow: hidden;
+              background: radial-gradient(ellipse at 50% 60%, #10202e, #0a121b 70%);
+              background-image: radial-gradient(ellipse at 50% 60%, #10202e, #0a121b 70%),
+                linear-gradient(rgba(47,211,200,.06) 1px, transparent 1px), linear-gradient(90deg, rgba(47,211,200,.06) 1px, transparent 1px);
+              background-size: auto, 24px 24px, 24px 24px; }
+  .rigsprite { position: absolute; inset: 0; background: url("/static/rig_sprite.webp") 0 0 / 1200% 100% no-repeat;
+               filter: drop-shadow(0 0 10px rgba(47,211,200,.45)); transition: filter .4s; }
+  .rigstage.HEALTHY .rigsprite { filter: drop-shadow(0 0 14px rgba(34,197,94,.75)); }
+  .rigstage.WARNING .rigsprite { filter: drop-shadow(0 0 16px rgba(245,179,1,.85)); }
+  .rigstage.ANOMALY .rigsprite { filter: drop-shadow(0 0 20px rgba(239,68,68,.95)); animation: rigpulse 1s infinite; }
+  @keyframes rigpulse { 50% { filter: drop-shadow(0 0 6px rgba(239,68,68,.4)); } }
+  .disc { position: absolute; left: 44%; top: 40%; width: 88%; height: 78%; transform: translate(-50%, -50%); border-radius: 50%;
+          background: radial-gradient(ellipse, rgba(200,255,250,.0) 8%, rgba(160,240,235,.16) 30%, rgba(160,240,235,.05) 62%, transparent 70%);
+          opacity: 0; pointer-events: none; }
+  .tag { position: absolute; font-size: 10.5px; color: var(--text); background: rgba(7,13,20,.82); border: 1px solid var(--line);
+         border-radius: 5px; padding: 2px 6px; white-space: nowrap; pointer-events: none; }
+  .tag::before { content: ""; position: absolute; width: 7px; height: 7px; border-radius: 50%; background: var(--cyan); box-shadow: 0 0 6px var(--cyan); }
+  .tag.l::before { right: -12px; top: 5px; } .tag.r::before { left: -12px; top: 5px; }
+  .thrustbar { position: relative; border: 1px solid var(--line); border-radius: 8px; background: #0a121b; overflow: hidden; }
+  .thrustbar .fill { position: absolute; left: 0; right: 0; bottom: 0; height: 0; background: linear-gradient(0deg, #2a5fb0, #4f8fe8); transition: height .2s; }
+  .thrustbar .tgt { position: absolute; left: -2px; right: -2px; height: 2px; background: #e6eef5; bottom: 0; }
+  .thrustbar .lbl { position: absolute; top: 6px; left: 0; right: 0; text-align: center; font-size: 9.5px; color: var(--muted); writing-mode: vertical-rl; transform: rotate(180deg); }
+  .rigread { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; text-align: center; }
+  .rigread div { background: var(--card2); border: 1px solid var(--line); border-radius: 8px; padding: 6px 4px; }
+  .rigread b { display: block; font-size: 18px; font-variant-numeric: tabular-nums; }
+  .rigread span { font-size: 10.5px; color: var(--muted); }
+  .rignote { color: var(--muted); font-size: 11.5px; line-height: 1.4; }
+  @media (max-width: 1200px) { .twocol { grid-template-columns: 1fr; } .rigcard { position: static; max-width: 420px; } }
+
+  .verdicts { position: absolute; left: 8px; right: 8px; bottom: 8px; display: flex; gap: 6px; }
+  .vchip { flex: 1; text-align: center; font-size: 11px; font-weight: 700; letter-spacing: .06em; padding: 5px 4px; border-radius: 6px;
+           background: rgba(7,13,20,.85); border: 1px solid var(--line); color: var(--muted); }
+  .vchip.HEALTHY { border-color: var(--good); color: var(--good); } .vchip.WARNING { border-color: var(--warn); color: var(--warn); }
+  .vchip.ANOMALY { border-color: var(--crit); color: #fff; background: rgba(239,68,68,.75); }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside>
+    <div class="brand"><div class="mk"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#2fd3c8" stroke-width="2"><circle cx="12" cy="12" r="2.4"/><path d="M12 9.6C10 4 14 2 15 5s-1 4.6-3 4.6M14.1 13.2c5.9-1 7 3.3 3.9 4.1S13.5 15.3 14.1 13.2M9.8 13.4c-3.9 4.5-7.6 2-5.4-.3s5.5-1.6 5.4.3"/></svg></div>
+      <div><b>PROP TWIN</b><small>LIVE HEALTH MONITOR</small></div></div>
+    <div>
+      <div class="sec">Demo controls</div>
+      <div class="ctl">
+        <button onclick="act('tare')"><span class="n">0</span>Zero load cell</button>
+        <button onclick="act('learn')"><span class="n">1</span>Learn healthy prop</button>
+        <button onclick="act('hold')"><span class="n">2</span>Hold thrust (any prop)</button>
+        <button onclick="act('reset')"><span class="n">↺</span>Reset alarm</button>
+        <button class="stop" onclick="act('stop')">■ STOP MOTOR</button>
+      </div>
+    </div>
+    <div>
+      <div class="sec">The story</div>
+      <div class="story"><b>1 · Healthy prop.</b> The twin learns the thrust it makes at a gentle throttle, then holds it. Throttle stays flat.<br><br>
+        <b>2 · Damaged prop</b> (bird strike). Same thrust now needs more effort. Nobody tells the twin: it raises the throttle itself, sees prop health drop, and raises the alarm.</div>
+    </div>
+    <div class="who"><b>Ahmad Adeiza Attahiru · Ismail Musa</b><br>AE 541 · KFUPM<br>Instructor: Dr. Mohammad Irfan Alam</div>
+  </aside>
+
+  <main>
+    <div class="top">
+      <div><h1>Propeller Health · Live Digital Twin</h1>
+        <div class="sub">Physical rig ⇄ MQTT ⇄ twin. Thrust held at a gentle throttle; the extra effort a damaged propeller needs is the warning sign.</div></div>
+      <div class="pills">
+        <div class="pill"><span class="dot" id="dlink"></span><span id="plink">ESP32 → twin · — Hz</span></div>
+        <div class="pill"><span class="dot" id="dtwin"></span><span id="ptwin">twin → ESC · heartbeat</span></div>
+        <div class="pill mono" id="clock">--:--:--</div>
+      </div>
+    </div>
+
+    <div class="twocol">
+      <div class="card rigcard"><h3>Your rig · its live twin</h3>
+        <div class="rigwrap">
+          <div class="rigstage" id="rigstage">
+            <div class="disc" id="disc"></div>
+            <div class="rigsprite" id="rigsprite"></div>
+            <div class="tag l" style="left:4%;top:24%">IR speed sensor</div>
+            <div class="tag r" style="left:50%;top:33%">motor + prop</div>
+            <div class="tag r" style="left:46%;top:60%">load cell</div>
+            <div class="tag l" style="left:2%;top:50%">MPU6050 vibration</div>
+            <div class="tag r" style="left:58%;top:84%">ESC</div>
+            <div class="tag l" style="left:3%;top:68%">ESP32 + BMP280</div>
+            <div class="verdicts"><div class="vchip" id="vprop">PROP —</div><div class="vchip" id="vmot">MOTOR —</div></div>
+          </div>
+          <div class="thrustbar" title="thrust pushing on the load cell"><div class="fill" id="tfill"></div><div class="tgt" id="ttgt"></div><div class="lbl">THRUST → LOAD CELL</div></div>
+        </div>
+        <div class="rigread"><div><b id="rrpm">0</b><span>rpm (live)</span></div><div><b id="rT">—</b><span>g thrust</span></div><div><b id="ru">0.0</b><span>% throttle</span></div></div>
+        <div class="rignote">Driven by the real rig over MQTT: the prop spins with the measured speed (slowed down so the eye can follow), and the glow is the twin's verdict.</div>
+      </div>
+      <div class="rest">
+    <div class="grid">
+      <div class="card status IDLE" id="status"><div class="light" id="light">·</div>
+        <div><div class="st" id="st">IDLE</div><div class="msg" id="msg">Waiting for the rig…</div></div></div>
+      <div class="card ringcard"><h3>Propeller health θ</h3>
+        <div class="ring"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="50" fill="none" stroke="#1c2c3c" stroke-width="11"/>
+          <circle id="rth" cx="60" cy="60" r="50" fill="none" stroke="#2fd3c8" stroke-width="11" stroke-linecap="round" stroke-dasharray="314" stroke-dashoffset="314"/></svg>
+          <div class="val"><div><span id="vth">—</span><small>OF HEALTHY</small></div></div></div>
+        <div class="cap">thrust per rpm² vs the healthy prop (checked in the first 5 s)</div></div>
+      <div class="card ringcard"><h3>Motor health</h3>
+        <div class="ring"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="50" fill="none" stroke="#1c2c3c" stroke-width="11"/>
+          <circle id="rmo" cx="60" cy="60" r="50" fill="none" stroke="#2fd3c8" stroke-width="11" stroke-linecap="round" stroke-dasharray="314" stroke-dashoffset="314"/></svg>
+          <div class="val"><div><span id="vmo">—</span><small>SPEED / VOLT</small></div></div></div>
+        <div class="cap" id="cmo">checked in the first 5 s of each run</div></div>
+      <div class="card ringcard"><h3>Effort to hold thrust</h3>
+        <div class="ring"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="50" fill="none" stroke="#1c2c3c" stroke-width="11"/>
+          <circle id="ref" cx="60" cy="60" r="50" fill="none" stroke="#ff9a4d" stroke-width="11" stroke-linecap="round" stroke-dasharray="314" stroke-dashoffset="314"/></svg>
+          <div class="val"><div><span id="vef">—</span><small>THROTTLE</small></div></div></div>
+        <div class="cap" id="cef">healthy: — · hard max: —</div></div>
+      <div class="card ringcard"><h3>Thrust held</h3>
+        <div class="ring"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="50" fill="none" stroke="#1c2c3c" stroke-width="11"/>
+          <circle id="rT" cx="60" cy="60" r="50" fill="none" stroke="#4f8fe8" stroke-width="11" stroke-linecap="round" stroke-dasharray="314" stroke-dashoffset="314"/></svg>
+          <div class="val"><div><span id="vT">—</span><small>GRAMS</small></div></div></div>
+        <div class="cap" id="cT">target: —</div></div>
+    </div>
+
+    <div class="kv">
+      <div class="card"><h3>Speed (measured)</h3><div class="v" id="krpm">—<small>rpm</small></div><div class="d" id="drpm">healthy —</div></div>
+      <div class="card"><h3>Throttle (twin cmd)</h3><div class="v" id="ku">—<small>%</small></div><div class="d" id="du">applied —</div></div>
+      <div class="card"><h3>Battery</h3><div class="v" id="kvb">—<small>V</small></div><div class="d">stops below 10.5 V</div></div>
+      <div class="card"><h3>Vibration</h3><div class="v" id="kvib">—<small>m/s²</small></div><div class="d" id="dvib">healthy —</div></div>
+      <div class="card"><h3>Air density</h3><div class="v" id="krho">—<small>kg/m³</small></div><div class="d" id="dtemp">—</div></div>
+      <div class="card"><h3>Mode</h3><div class="v" id="kmode" style="font-size:20px">IDLE</div><div class="d">hard max <span id="umax">—</span> %</div></div>
+    </div>
+
+    <div class="charts">
+      <div class="card chart"><h3>Thrust (g) <span class="key"><span class="sw" style="background:#4f8fe8"></span>twin estimate</span><span class="key"><span class="sw" style="background:#56677a"></span>load cell</span>
+        <span class="key"><span class="sw" style="background:#e6eef5"></span>target</span></h3><canvas id="cTc"></canvas></div>
+      <div class="card chart"><h3>Throttle (%) <span class="key"><span class="sw" style="background:#ff9a4d"></span>twin command</span>
+        <span class="key"><span class="sw" style="background:#7f93a6"></span>healthy</span><span class="key"><span class="sw" style="background:#ef4444"></span>max</span></h3><canvas id="cUc"></canvas></div>
+      <div class="card chart"><h3>Prop health θ <span class="key"><span class="sw" style="background:#2fd3c8"></span>θ</span>
+        <span class="key"><span class="sw" style="background:#f5b301"></span>warning</span><span class="key"><span class="sw" style="background:#ef4444"></span>anomaly</span></h3><canvas id="cHc"></canvas></div>
+    </div>
+
+    <div class="bottom">
+      <div class="card"><h3>The twin loop, live</h3>
+        <div class="loop" id="loop"><span id="l1">Sense · rpm, thrust, V, ρ, vib</span><i>→</i><span id="l2">Assimilate · θ</span><i>→</i>
+          <span id="l3">Predict · thrust needed</span><i>→</i><span id="l4">Decide · status</span><i>→</i><span id="l5">Act · throttle to ESC</span></div>
+        <div class="story" style="margin-top:12px">Every 50 ms the rig reports over MQTT; the twin updates the propeller's health, decides, and sends the throttle back.
+          If the twin goes silent for more than 1 s, the rig disarms itself.</div></div>
+      <div class="card"><h3>Event log</h3><div class="log mono" id="log"></div></div>
+    </div>
+      </div>
+    </div>
+  </main>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const H = [];                     // history points
+const WIN = 60;                   // seconds shown
+let S = {};
+function act(name) {
+  fetch("/api/" + name, { method: "POST" }).then(r => r.json()).then(j => {
+    if (j.result !== "ok") { const t = $("toast"); t.textContent = j.result; t.style.display = "block"; setTimeout(() => t.style.display = "none", 2500); }
+  });
+}
+function ring(id, frac) { $(id).style.strokeDashoffset = 314 * (1 - Math.max(0, Math.min(1, frac))); }
+function addEvents(evs) {
+  const L = $("log");
+  for (const e of evs) { const d = document.createElement("div"); d.innerHTML = `<span class="t">${e.t}</span><span class="${e.level}">${e.text}</span>`; L.prepend(d); }
+  while (L.children.length > 120) L.lastChild.remove();
+}
+function fmt(v, n = 0) { return v === null || v === undefined || isNaN(v) ? "—" : Number(v).toFixed(n); }
+
+function update(p, s) {
+  S = s;
+  const st = s.status || "IDLE";
+  $("status").className = "card status " + st;
+  $("st").textContent = st; $("msg").textContent = s.msg || "";
+  $("light").textContent = st === "HEALTHY" ? "✓" : st === "WARNING" || st === "ANOMALY" ? "!" : st === "SENSOR FAULT" ? "?" : st === "LEARNING" || st === "CHECKING" ? "…" : "·";
+  const th = s.theta;
+  $("vth").textContent = th == null ? "—" : Math.round(100 * th) + "%";
+  ring("rth", th == null ? 0 : th);
+  $("rth").style.stroke = th == null ? "#2fd3c8" : Math.abs(th - 1) > 0.15 ? "#ef4444" : Math.abs(th - 1) > 0.08 ? "#f5b301" : "#22c55e";
+  $("vef").textContent = fmt(p.u, 1) + "%";
+  ring("ref", p.u / (100 * s.u_max));
+  $("cef").textContent = `healthy: ${s.u_h ? (100 * s.u_h).toFixed(0) + " %" : "—"} · hard max: ${(100 * s.u_max).toFixed(0)} %`;
+  const Tshow = p.T_hat != null ? p.T_hat : p.T_f;
+  $("vT").textContent = fmt(Tshow, 0);
+  ring("rT", s.T_target ? Tshow / (1.3 * s.T_target) : 0);
+  $("cT").textContent = s.T_target ? `target: ${s.T_target.toFixed(0)} g (healthy prop)` : "target: learn healthy first";
+  $("krpm").innerHTML = `${fmt(p.rpm, 0)}<small>rpm</small>`; $("drpm").textContent = s.rpm_h ? `healthy ${s.rpm_h.toFixed(0)} rpm` : "healthy —";
+  $("ku").innerHTML = `${fmt(p.u, 1)}<small>%</small>`; $("du").textContent = `applied ${p.u_app == null ? "—" : (100 * p.u_app).toFixed(1) + " %"}`;
+  $("kvb").innerHTML = `${fmt(p.vb, 2)}<small>V</small>`;
+  $("kvib").innerHTML = `${fmt(p.vib, 2)}<small>m/s²</small>`; $("dvib").textContent = s.vib_h ? `healthy ${s.vib_h.toFixed(2)}` : "healthy —";
+  $("krho").innerHTML = `${fmt(s.tel.rho, 3)}<small>kg/m³</small>`; $("dtemp").textContent = s.tel.temp_c != null ? `${s.tel.temp_c.toFixed(1)} °C` : "—";
+  $("kmode").textContent = s.mode; $("umax").textContent = (100 * s.u_max).toFixed(0);
+  const live = s.link_hz > 5 && (Date.now() / 1000 - p.t) < 2;
+  $("dlink").className = "dot " + (live ? "on" : "off"); $("plink").textContent = `ESP32 → twin · ${s.link_hz.toFixed(1)} Hz`;
+  $("dtwin").className = "dot " + (s.tel.twin ? "on" : "off"); $("ptwin").textContent = `twin → ESC · rig sees "${s.tel.twin || "—"}"`;
+}
+
+// loop animation: walk the five boxes
+let li = 0; setInterval(() => { for (let k = 1; k <= 5; k++) $("l" + k).classList.toggle("hot", k === li + 1); li = (li + 1) % 5; }, 220);
+setInterval(() => { $("clock").textContent = new Date().toLocaleTimeString(); }, 500);
+
+// charts
+function setup(c) { const r = c.getBoundingClientRect(), dpr = devicePixelRatio || 1; c.width = r.width * dpr; c.height = r.height * dpr;
+  const x = c.getContext("2d"); x.setTransform(dpr, 0, 0, dpr, 0, 0); return { x, w: r.width, h: r.height }; }
+function chart(c, series, lo, hi, ticks, lines) {
+  const { x, w, h } = setup(c); const L = 36, R = 6, T = 6, B = 18;
+  const now = H.length ? H[H.length - 1].t : Date.now() / 1000;
+  const X = t => L + (w - L - R) * (1 - (now - t) / WIN), Y = v => T + (h - T - B) * (1 - (v - lo) / (hi - lo));
+  x.clearRect(0, 0, w, h); x.font = "11px Segoe UI"; x.fillStyle = "#7f93a6"; x.strokeStyle = "rgba(127,147,166,.15)"; x.lineWidth = 1;
+  for (const v of ticks) { x.beginPath(); x.moveTo(L, Y(v)); x.lineTo(w - R, Y(v)); x.stroke(); x.fillText(v, 4, Y(v) + 4); }
+  for (let s = 0; s <= WIN; s += 15) x.fillText(s === 0 ? "now" : `-${s}s`, X(now - s) - 10, h - 3);
+  for (const [v, col] of lines) { if (v == null) continue; x.setLineDash([5, 4]); x.strokeStyle = col; x.lineWidth = 1.3; x.beginPath(); x.moveTo(L, Y(v)); x.lineTo(w - R, Y(v)); x.stroke(); x.setLineDash([]); }
+  for (const [key, col] of series) {
+    x.strokeStyle = col; x.lineWidth = 2; x.beginPath(); let started = false;
+    for (const p of H) { if (now - p.t > WIN) continue; const v = p[key]; if (v == null) { started = false; continue; }
+      const px = X(p.t), py = Y(Math.max(lo, Math.min(hi, v))); started ? x.lineTo(px, py) : x.moveTo(px, py); started = true; }
+    x.stroke();
+  }
+}
+function draw() {
+  const Tt = S.T_target || 60, umax = 100 * (S.u_max || 0.2);
+  const Thi = Math.max(80, Math.ceil(1.5 * Tt / 20) * 20);
+  chart($("cTc"), [["T_f", "#56677a"], ["T_target", "#e6eef5"], ["T_hat", "#4f8fe8"]], 0, Thi, [0, Math.round(Thi / 2), Thi], []);
+  chart($("cUc"), [["u", "#ff9a4d"]], 0, Math.ceil(umax / 5) * 5 + 5, [0, 10, 20], [[S.u_h ? 100 * S.u_h : null, "#7f93a6"], [umax, "#ef4444"]]);
+  chart($("cHc"), [["theta", "#2fd3c8"]], 0.6, 1.15, [0.7, 0.85, 1.0], [[0.92, "#f5b301"], [0.85, "#ef4444"]]);
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+
+
+// ---------- live rig twin: spin the CAD prop with the measured rpm ----------
+let rigRpm = 0, rigAng = 0, rigLast = performance.now(), rigT = null, rigU = 0, rigStatus = "IDLE";
+function rigFrame(now) {
+  const dt = Math.min(0.1, (now - rigLast) / 1000); rigLast = now;
+  const vis = rigRpm / 1000 * 0.9;                       // revolutions per second shown (real speed would just blur)
+  rigAng = (rigAng + vis * 360 * dt) % 180;              // 2-blade prop: 180 deg symmetry, 12 frames of 15 deg
+  const k = Math.floor(rigAng / 15) % 12;
+  $("rigsprite").style.backgroundPosition = `${(k / 11) * 100}% 0`;
+  $("disc").style.opacity = Math.min(1, rigRpm / 2500).toFixed(2);
+  requestAnimationFrame(rigFrame);
+}
+requestAnimationFrame(rigFrame);
+
+function verdicts(s) {
+  const th = s.theta, mo = s.motor_status;
+  let ps = "—";
+  if (th != null && (s.status !== "CHECKING")) ps = Math.abs(th - 1) > 0.15 ? "ANOMALY" : Math.abs(th - 1) > 0.08 ? "WARNING" : "HEALTHY";
+  $("vprop").className = "vchip " + ps; $("vprop").textContent = "PROP " + (ps === "HEALTHY" ? "✓ HEALTHY" : ps === "—" ? "—" : "! " + ps);
+  $("vmot").className = "vchip " + (mo || ""); $("vmot").textContent = "MOTOR " + (mo === "HEALTHY" ? "✓ HEALTHY" : mo ? "! " + mo : "—");
+  const m = s.motor;
+  $("vmo").textContent = m == null ? "—" : Math.round(100 * m) + "%";
+  ring("rmo", m == null ? 0 : Math.min(1, m));
+  $("rmo").style.stroke = mo === "ANOMALY" ? "#ef4444" : mo === "WARNING" ? "#f5b301" : mo === "HEALTHY" ? "#22c55e" : "#2fd3c8";
+  $("cmo").textContent = s.motor_msg || "checked in the first 5 s of each run";
+}
+function rigUpdate(p, s) {
+  verdicts(s);
+  rigRpm = p.rpm || 0;
+  const T = p.T_hat != null ? p.T_hat : p.T_f;
+  $("rigstage").className = "rigstage " + (s.status || "IDLE");
+  $("rrpm").textContent = Math.round(rigRpm).toLocaleString();
+  $("rT").textContent = T == null ? "—" : Math.round(Math.max(0, T));
+  $("ru").textContent = (p.u || 0).toFixed(1);
+  const scale = 1.6 * (s.T_target || 60);
+  $("tfill").style.height = Math.max(0, Math.min(100, 100 * (T || 0) / scale)) + "%";
+  $("ttgt").style.bottom = (s.T_target ? 100 * s.T_target / scale : 0) + "%";
+}
+
+const es = new EventSource("/events");
+es.onmessage = ev => {
+  const m = JSON.parse(ev.data);
+  if (m.type === "init") { H.push(...m.hist); addEvents(m.events); }
+  else if (m.type === "events") addEvents(m.events);
+  else if (m.type === "state") { H.push(m.point); while (H.length > 20 * 130) H.shift(); update(m.point, m.S); rigUpdate(m.point, m.S); }
+};
+es.onerror = () => { $("dlink").className = "dot off"; $("plink").textContent = "dashboard lost the twin"; };
+</script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+step,n,median_ms,p95_ms,mean_ms
+"EKF step (MotorEKF)",2000,3.24725,4.73145,3.4858022
+"GP predict rpm",1000,0.1386,0.23265,0.154174
+"GP predict i_motor_A",1000,0.155,0.2648,0.1705313
+"GP predict thrust_g",1000,0.1473,0.2403,0.1617356
+"GP predict P_elec_W",1000,0.1433,0.23135,0.1525661
+"TwinCore step (EKF+GP+logic)",1000,6.65285,8.7861,6.7946245
+"Physics steady solve (fzero)",500,0.1191,0.17125,0.1232978
+"Simulink run, 1.5 s (fast restart)",10,221.29445,549.4149,297.59186
